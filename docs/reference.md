@@ -214,7 +214,7 @@ A firewall that lets in only SSH, 80, and 443 is good. Better: SSH only from you
 
 | Network | What it is |
 |---|---|
-| [Tailscale](https://tailscale.com) | The easiest: install it on the server and your computer, and log in. Free for personal use. The apps are open source; the service that connects them is not |
+| [Tailscale](https://tailscale.com) | The easiest: install it on the server and your computer, and log in. Free for personal use. The apps are open source; the service that connects them is not. From version 1.106, the tunnel has a post-quantum key exchange when both ends run it: keep each device updated with `tailscale set --auto-update` |
 | [Headscale](https://github.com/juanfont/headscale) | An open source server for the Tailscale apps, that you run yourself |
 | [NetBird](https://netbird.io) | An open source private network, as a service or on your own server |
 | [WireGuard](https://www.wireguard.com) | No service at all: it is in the Linux kernel. One file on the server and one on your computer. Best for one server and a few computers |
