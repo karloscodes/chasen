@@ -198,6 +198,7 @@ Every action that changes something asks first, with a `y` to go on: a restart, 
 | The disk is 90% full or more (80%: a warning) | error | `disk` |
 | Less than 10% of the memory is free | warning | `memory` |
 | SSH accepts passwords | warning | `ssh` |
+| SSH has no post-quantum key exchange: a `KexAlgorithms` line leaves it out, or OpenSSH is older than 8.5 (Ubuntu before 22.04, Debian before 12) | warning | `quantum` |
 | No firewall runs on the server (ufw, or nftables that drops what it does not allow) | warning | `firewall` |
 | The API answers on the internet: the server has a base domain | warning | `api` |
 | The proxy does not run, and apps need it | error | `proxy` |

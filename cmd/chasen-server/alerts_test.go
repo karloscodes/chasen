@@ -31,6 +31,8 @@ var hardened = map[string]string{
 	"/etc/ufw/ufw.conf":                         "ENABLED=yes\nLOGLEVEL=low\n",
 	"/etc/apt/apt.conf.d/20auto-upgrades":       "APT::Periodic::Update-Package-Lists \"1\";\nAPT::Periodic::Unattended-Upgrade \"1\";\n",
 	"/etc/apt/apt.conf.d/50unattended-upgrades": "// the package is installed\n",
+	"/etc/lsb-release":                          "DISTRIB_ID=Ubuntu\nDISTRIB_RELEASE=24.04\nDISTRIB_CODENAME=noble\n",
+	"/etc/debian_version":                       "trixie/sid\n",
 }
 
 func ids(found []alert) string {
@@ -45,7 +47,7 @@ func TestAlertsOfTheHost(t *testing.T) {
 	t.Run("a hardened host has no alert", func(t *testing.T) {
 		host(t, hardened)
 
-		found := append(append(append(sshAlerts(), firewallAlerts()...), updateAlerts()...), rebootAlerts(time.Now())...)
+		found := append(append(append(append(sshAlerts(), quantumAlerts()...), firewallAlerts()...), updateAlerts()...), rebootAlerts(time.Now())...)
 
 		if len(found) != 0 {
 			t.Errorf("alerts = %v", found)
@@ -85,6 +87,70 @@ func TestAlertsOfTheHost(t *testing.T) {
 		}
 		if found := rebootAlerts(old.Add(time.Hour)); len(found) != 0 {
 			t.Errorf("a reboot that waits for one hour is an alert: %v", found)
+		}
+	})
+}
+
+func TestQuantumAlerts(t *testing.T) {
+	ubuntu := func(release, kex string) map[string]string {
+		files := map[string]string{"/etc/ssh/sshd_config": "Include /etc/ssh/sshd_config.d/*.conf\n", "/etc/debian_version": "bookworm/sid\n",
+			"/etc/lsb-release": "DISTRIB_ID=Ubuntu\nDISTRIB_RELEASE=" + release + "\n"}
+		if kex != "" {
+			files["/etc/ssh/sshd_config.d/99-hardening.conf"] = "KexAlgorithms " + kex + "\n"
+		}
+		return files
+	}
+
+	t.Run("the default of OpenSSH 8.5 and newer has a post-quantum key exchange", func(t *testing.T) {
+		for _, files := range []map[string]string{ubuntu("22.04", ""), ubuntu("24.04", ""), {"/etc/ssh/sshd_config": "", "/etc/debian_version": "12.15\n"}} {
+			host(t, files)
+
+			if found := quantumAlerts(); len(found) != 0 {
+				t.Errorf("%v: alerts = %v", files, found)
+			}
+		}
+	})
+
+	t.Run("an OpenSSH older than 8.5 has none", func(t *testing.T) {
+		for release, files := range map[string]map[string]string{
+			"Ubuntu 20.04": ubuntu("20.04", ""),
+			"Debian 11.11": {"/etc/ssh/sshd_config": "", "/etc/debian_version": "11.11\n"},
+		} {
+			host(t, files)
+
+			found := quantumAlerts()
+
+			if ids(found) != "quantum" || found[0].Error || !strings.Contains(found[0].What, "The OpenSSH of "+release) {
+				t.Errorf("%s: alerts = %v, want one warning that names the release", release, found)
+			}
+		}
+	})
+
+	t.Run("a KexAlgorithms line decides, as sshd reads it", func(t *testing.T) {
+		for kex, safe := range map[string]bool{
+			"sntrup761x25519-sha512@openssh.com,curve25519-sha256": true,
+			"curve25519-sha256,curve25519-sha256@libssh.org":       false,
+			"+diffie-hellman-group14-sha256":                       true,
+			"^curve25519-sha256":                                   true,
+			"-ecdh-sha2-*":                                         true,
+			"-sntrup761x25519-sha512@openssh.com":                  true, // sntrup761x25519-sha512 stays
+			"-sntrup*,mlkem*":                                      false,
+		} {
+			host(t, ubuntu("24.04", kex))
+
+			found := quantumAlerts()
+
+			if safe != (len(found) == 0) {
+				t.Errorf("KexAlgorithms %s: alerts = %v", kex, found)
+			}
+		}
+	})
+
+	t.Run("a server with no SSH server has no alert", func(t *testing.T) {
+		host(t, map[string]string{"/etc/debian_version": "11.11\n"})
+
+		if found := quantumAlerts(); len(found) != 0 {
+			t.Errorf("alerts = %v", found)
 		}
 	})
 }

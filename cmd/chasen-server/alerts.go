@@ -7,6 +7,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -58,6 +59,7 @@ func checkAlerts(cfg serverConfig, now time.Time) []alert {
 		diskAlerts,
 		memoryAlerts,
 		sshAlerts,
+		quantumAlerts,
 		firewallAlerts,
 		func() []alert { return apiAlerts(cfg) },
 		proxyAlerts,
@@ -233,6 +235,72 @@ func sshAlerts() []alert {
 	}
 	return []alert{{"ssh", false, "SSH accepts passwords: a bot can guess one",
 		"Log in with a key, then add PasswordAuthentication no to /etc/ssh/sshd_config and run: systemctl reload ssh. Better still, SSH only from a private network: https://chasenhq.com/docs/reference/#keep-ssh-off-the-internet"}}
+}
+
+// The SSH key exchanges that resist a quantum computer, each paired with
+// X25519. OpenSSH offers sntrup761x25519 since 8.5, and mlkem768x25519 since
+// 9.9. The client picks the first one of its own list that the server offers,
+// and OpenSSH clients put a post-quantum one first since 9.0.
+var quantumSafeKex = []string{"mlkem768x25519-sha256", "sntrup761x25519-sha512", "sntrup761x25519-sha512@openssh.com"}
+
+// quantumAlerts reports an SSH server with no post-quantum key exchange:
+// someone who records a session today can decrypt it with a quantum computer
+// later. A KexAlgorithms line decides; without one, the version of OpenSSH.
+func quantumAlerts() []alert {
+	config := hostPath("/etc/ssh/sshd_config")
+	if _, err := os.Stat(config); err != nil {
+		return nil // no SSH server
+	}
+	what := "SSH has no post-quantum key exchange: a session recorded today can be decrypted by a quantum computer later"
+	kex, set := sshdSetting(config, "kexalgorithms")
+	if release, old := oldOpenSSH(); old && (!set || strings.ContainsAny(kex[:1], "+-^")) {
+		return []alert{{"quantum", false, what + ". The OpenSSH of " + release + " is older than 8.5",
+			"Upgrade to Ubuntu 22.04 or Debian 12, or newer."}}
+	}
+	if set && !offersQuantumSafe(kex) {
+		return []alert{{"quantum", false, what,
+			"Put sntrup761x25519-sha512@openssh.com first in the KexAlgorithms line of /etc/ssh/sshd_config or /etc/ssh/sshd_config.d, or remove the line. Then run: sshd -t && systemctl reload ssh"}}
+	}
+	return nil
+}
+
+// offersQuantumSafe reads a KexAlgorithms value as sshd does: a list of its
+// own, a list that + or ^ adds to the default, or patterns that - removes
+// from it. The default of OpenSSH 8.5 and newer has a post-quantum one.
+func offersQuantumSafe(kex string) bool {
+	names := strings.Split(strings.TrimLeft(kex, "+-^"), ",")
+	if !strings.HasPrefix(kex, "-") {
+		return strings.ContainsAny(kex[:1], "+^") || slices.ContainsFunc(names, func(name string) bool { return slices.Contains(quantumSafeKex, name) })
+	}
+	for _, safe := range quantumSafeKex {
+		if !slices.ContainsFunc(names, func(pattern string) bool { matched, _ := path.Match(pattern, safe); return matched }) {
+			return true
+		}
+	}
+	return false
+}
+
+// oldOpenSSH reports a release whose OpenSSH has no post-quantum key exchange:
+// Ubuntu before 22.04, and Debian before 12. It reads the files of /etc that
+// are not links: /etc/os-release leads out of /etc, which the API cannot see.
+func oldOpenSSH() (string, bool) {
+	if data, err := os.ReadFile(hostPath("/etc/debian_version")); err == nil {
+		// Debian writes its version here. Ubuntu writes a name, like trixie/sid.
+		if version, err := strconv.ParseFloat(strings.TrimSpace(string(data)), 64); err == nil {
+			return "Debian " + strings.TrimSpace(string(data)), version < 12
+		}
+	}
+	data, err := os.ReadFile(hostPath("/etc/lsb-release"))
+	if err != nil || !strings.Contains(string(data), "DISTRIB_ID=Ubuntu") {
+		return "", false
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if value, ok := strings.CutPrefix(line, "DISTRIB_RELEASE="); ok {
+			version, err := strconv.ParseFloat(value, 64)
+			return "Ubuntu " + value, err == nil && version < 22.04
+		}
+	}
+	return "", false
 }
 
 // sshdSetting returns the value of a setting of sshd, as sshd reads it: the
