@@ -89,6 +89,20 @@ Two things make a replica larger than you expect:
 - **An app that writes the same rows over and over**, one commit for each row. A database of 40 MB that writes 4 GB of changes in a day has a replica of several GB. Write in transactions.
 - **An app that you removed.** Chasen leaves its files in the bucket. Delete its folder there by hand.
 
+## An app that writes a lot
+
+The live replica keeps up with most apps, and it costs a busy app some disk space and some time. We measured it on a small server (4 cores, an SSD), with the bucket on the same machine. The app commits one row of 1 KB in each transaction, nonstop:
+
+| Writes a second | Size of the `-wal` file: app alone → with the replica | Slowest write: app alone → with the replica |
+|---|---|---|
+| 1,000 | 3.9 → 6.6 MB | 22 → 79 ms |
+| 5,000 | 3.9 → 33 MB | 24 → 180 ms |
+| As fast as it can (about 25,000) | 3.9 → 500–850 MB | 23 ms → up to 1.7 s at times |
+
+At each rate, a restore gave back every write. At 5,000 writes a second, the replica was less than 5 seconds behind. As fast as it can, it was less than 15 seconds behind.
+
+The `-wal` file grows when the app never stops to write: SQLite then has no quiet moment to move the changes into the database. The file gets small again after the burst. If your app writes many rows at once, write them in one transaction.
+
 ## An app with no backups
 
 Some data is not worth a copy, like a demo that makes its data again at each start. Say so in its `chasen.yml`, and deploy:
