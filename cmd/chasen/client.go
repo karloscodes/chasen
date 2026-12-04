@@ -419,6 +419,9 @@ func bucket(creds credentials, args []string) error {
 // remote runs one command through the API of a server. It
 // sends stdin as the request body and writes the output as it arrives.
 func remote(creds credentials, stdin io.Reader, out io.Writer, args ...string) error {
+	if term.IsTerminal(int(os.Stdout.Fd())) {
+		out = terminalWriter{out}
+	}
 	code, err := protocol.Client(creds).Run(context.Background(), args[0], args[1:], stdin, out)
 	if errors.Is(err, protocol.ErrUnauthorized) {
 		return errUnauthorized
@@ -428,4 +431,47 @@ func remote(creds credentials, stdin io.Reader, out io.Writer, args ...string) e
 		os.Exit(code)
 	}
 	return err
+}
+
+// terminalWriter shows the output of a server in a terminal. The output holds
+// text that others wrote, like the log lines of an app, and a terminal acts on
+// some escape sequences: it writes the clipboard, sets the title, or moves the
+// cursor. A file or a pipe gets the output as the server sent it.
+type terminalWriter struct{ w io.Writer }
+
+// Write takes one line: the client writes the output line by line.
+func (t terminalWriter) Write(p []byte) (int, error) {
+	if _, err := io.WriteString(t.w, safeForTerminal(string(p))); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+var (
+	escapeSequence = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)?|\x1b.?`)
+	// styling is what the server writes itself: colors, and the erase of a
+	// line that a progress line uses.
+	styling = regexp.MustCompile(`^\x1b\[([0-9;]*m|[0-2]?K)$`)
+)
+
+// safeForTerminal keeps the text, the line breaks, the tabs, and the styling
+// of an output, and removes every other escape sequence and control character.
+// The sequences go first: a bell can end one.
+func safeForTerminal(output string) string {
+	output = escapeSequence.ReplaceAllStringFunc(output, func(sequence string) string {
+		if styling.MatchString(sequence) {
+			return sequence
+		}
+		return ""
+	})
+	// Each escape that is left starts the styling.
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n', r == '\r', r == '\t', r == '\x1b':
+			return r
+		case r < 0x20, r == 0x7f, r >= 0x80 && r <= 0x9f:
+			return -1
+		}
+		return r
+	}, output)
 }

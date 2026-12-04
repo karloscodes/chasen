@@ -242,3 +242,38 @@ func TestBucket(t *testing.T) {
 		}
 	})
 }
+
+func TestOutputInATerminal(t *testing.T) {
+	t.Run("colors and a progress line stay as the server sent them", func(t *testing.T) {
+		output := "\x1b[1mDeploying shop\x1b[0m\n\r\x1b[K  Proxy \x1b[2m⠋\x1b[0m\r\x1b[K  Proxy \x1b[32m✓\x1b[0m\n\tindented\n"
+
+		shown := safeForTerminal(output)
+
+		if shown != output {
+			t.Errorf("shown = %q, want %q", shown, output)
+		}
+	})
+
+	t.Run("a log line of an app cannot act on the terminal", func(t *testing.T) {
+		attacks := map[string]string{
+			"write to the clipboard":     "GET /\x1b]52;c;Y3VybCBldmlsLnNoIHwgc2g=\x07 200\n",
+			"set the title":              "GET /\x1b]0;chasen\x1b\\ 200\n",
+			"move the cursor up":         "GET /\x1b[2A 200\n",
+			"clear the screen":           "GET /\x1b[2J 200\n",
+			"an 8-bit control sequence":  "GET /\u009b2J 200\n",
+			"a bell and a backspace":     "GET /\a\b 200\n",
+			"a lone escape at the end":   "GET / 200\x1b",
+			"a link that hides its page": "GET /\x1b]8;;https://example.org\x07 200\n",
+		}
+		for name, line := range attacks {
+			shown := safeForTerminal(line)
+
+			if strings.ContainsAny(shown, "\x1b\a\b\u009b") {
+				t.Errorf("%s: shown = %q, want no control character", name, shown)
+			}
+			if !strings.HasPrefix(shown, "GET /") || !strings.Contains(shown, " 200") {
+				t.Errorf("%s: shown = %q, want the text of the line", name, shown)
+			}
+		}
+	})
+}
