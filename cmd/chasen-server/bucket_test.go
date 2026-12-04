@@ -132,7 +132,7 @@ func TestBucketOfAToken(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	const secret = "4d5b0c1a9e8f7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a392817060f1e"
+	const secret = "the-secret-of-the-r2-token" // made up: any text signs
 
 	for _, way := range []struct{ name, env, input string }{
 		{"the secret in the environment, as chasen-server bucket on the server reads it", secret, ""},
