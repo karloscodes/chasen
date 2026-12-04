@@ -123,7 +123,16 @@ func serverReplicate() error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
+	return replicate(ctx, cfg)
+}
 
+// replicaScanEvery is how often the replica looks for new and replaced
+// databases, and writes down how far each replica is.
+var replicaScanEvery = 10 * time.Second
+
+// replicate keeps the live replica of every database of every app that has
+// backups, until ctx ends. It makes a last sync before it returns.
+func replicate(ctx context.Context, cfg serverConfig) error {
 	store := litestream.NewStore(nil, litestream.DefaultCompactionLevels)
 	store.SnapshotInterval, store.SnapshotRetention = replicaFullCopyEvery, replicaKeepsFullCopies
 	if err := store.Open(ctx); err != nil {
@@ -197,7 +206,7 @@ func serverReplicate() error {
 		select {
 		case <-ctx.Done():
 			return store.Close(context.Background())
-		case <-time.After(10 * time.Second):
+		case <-time.After(replicaScanEvery):
 		}
 	}
 }
