@@ -1,9 +1,29 @@
 package engine
 
 import (
+	"errors"
 	"slices"
+	"strings"
 	"testing"
 )
+
+func TestUnhealthy(t *testing.T) {
+	t.Run("reads the ports of a running container from its image with no raw sockets, like the app", func(t *testing.T) {
+		log := fakeDocker(t, false)
+		t.Setenv("STATE", "running 0 false 0")
+		m := New(Config{Name: "aja", AppImage: "ghcr.io/example/aja:1.2.0"})
+
+		m.unhealthy("aja-next", errors.New("no answer"))
+
+		got := calls(t, log)
+		helper := indexOf(got, "run --rm --network container:aja-next")
+		// The helper runs code of the image on the network of the apps: with raw
+		// sockets it could pretend to be the API and read the tokens sent to it.
+		if helper < 0 || !strings.Contains(got[helper], "--cap-drop NET_RAW") {
+			t.Errorf("want the helper with --cap-drop NET_RAW, got calls:\n%s", strings.Join(got, "\n"))
+		}
+	})
+}
 
 func TestListeningPorts(t *testing.T) {
 	table := `  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode

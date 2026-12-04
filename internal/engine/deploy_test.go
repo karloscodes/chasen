@@ -24,6 +24,7 @@ case "$*" in
   "ps -q --filter name=^aja$") [ "$OLD_RUNNING" = 1 ] && echo old-id ;;
   "run -d --name aja-next"*) [ "$FAIL_RUN" = 1 ] && exit 1 ;;
   "inspect -f {{.State.Running}}"*) echo "true 127.0.0.1" ;;
+  "inspect -f {{.State.Status}}"*) echo "$STATE" ;;
 esac
 exit 0
 `

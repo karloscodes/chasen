@@ -40,9 +40,11 @@ func (m *Engine) unhealthy(container string, err error) *UnhealthyError {
 	}
 	// The ports it listens on, read from the kernel in its network: a short
 	// container of the same image joins that network and prints the table.
-	// An image with no cat gives nothing, and that is fine.
+	// An image with no cat gives nothing, and that is fine. The cat is the
+	// image's own code, on the network of the apps: like the app, it gets no
+	// raw sockets, so it cannot pretend to be the API and read its tokens.
 	if failed.Status == "running" {
-		if out, err := m.runDocker("run", "--rm", "--network", "container:"+container, "--entrypoint", "cat", m.config.AppImage, "/proc/net/tcp", "/proc/net/tcp6"); err == nil {
+		if out, err := m.runDocker("run", "--rm", "--network", "container:"+container, "--cap-drop", "NET_RAW", "--entrypoint", "cat", m.config.AppImage, "/proc/net/tcp", "/proc/net/tcp6"); err == nil {
 			failed.Listening = listeningPorts(out)
 		}
 	}
