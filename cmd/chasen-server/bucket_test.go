@@ -1,8 +1,13 @@
 package main
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -59,6 +64,107 @@ func TestBucketThatExistsAlready(t *testing.T) {
 		cfg, _ := loadServerConfig()
 		if err == nil || !strings.Contains(err.Error(), "nothing changed") || cfg.Backup.S3 != nil {
 			t.Errorf("err = %v, bucket = %+v, want an error and no bucket", err, cfg.Backup.S3)
+		}
+	})
+}
+
+// A store like R2 with a token for one bucket: it checks the signature of
+// each request with the secret of the token, answers AccessDenied when the
+// signature is wrong, and may not create buckets.
+func r2Store(t *testing.T, keyID, secret string) string {
+	t.Helper()
+	credential := regexp.MustCompile(`Credential=([^/]+)/(\d{8})/([^/]+)/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=([0-9a-f]{64})`)
+	store := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		m := credential.FindStringSubmatch(r.Header.Get("Authorization"))
+		date := r.Header.Get("x-amz-date")
+		canonical := strings.Join([]string{r.Method, r.URL.EscapedPath(), r.URL.RawQuery,
+			"host:" + r.Host + "\nx-amz-content-sha256:UNSIGNED-PAYLOAD\nx-amz-date:" + date + "\n",
+			"host;x-amz-content-sha256;x-amz-date", "UNSIGNED-PAYLOAD"}, "\n")
+		if m == nil || m[1] != keyID {
+			w.WriteHeader(http.StatusForbidden)
+			w.Write([]byte(`<Error><Code>AccessDenied</Code></Error>`))
+			return
+		}
+		hash := sha256.Sum256([]byte(canonical))
+		key := []byte("AWS4" + secret)
+		for _, part := range []string{m[2], m[3], "s3", "aws4_request"} {
+			mac := hmac.New(sha256.New, key)
+			mac.Write([]byte(part))
+			key = mac.Sum(nil)
+		}
+		mac := hmac.New(sha256.New, key)
+		mac.Write([]byte("AWS4-HMAC-SHA256\n" + date + "\n" + m[2] + "/" + m[3] + "/s3/aws4_request\n" + hex.EncodeToString(hash[:])))
+		switch {
+		case hex.EncodeToString(mac.Sum(nil)) != m[4], r.URL.Path == "/backups" && r.Method == "PUT":
+			w.WriteHeader(http.StatusForbidden)
+			w.Write([]byte(`<Error><Code>AccessDenied</Code></Error>`))
+		case r.Method == "DELETE":
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	t.Cleanup(store.Close)
+	return store.URL
+}
+
+// input makes the input of this process the text, as the API gives the
+// body of a request to the command that it runs.
+func input(t *testing.T, text string) {
+	t.Helper()
+	read, write, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	write.WriteString(text)
+	write.Close()
+	stdin := os.Stdin
+	os.Stdin = read
+	t.Cleanup(func() { os.Stdin = stdin; read.Close() })
+}
+
+// chasen bucket on a computer sends the secret as the first line of the
+// request, and chasen-server bucket on the server reads it from the
+// environment: the same values must make the same bucket work.
+func TestBucketOfAToken(t *testing.T) {
+	server := func(t *testing.T) {
+		t.Helper()
+		t.Setenv("CHASEN_ROOT", t.TempDir())
+		if err := saveServerConfig(serverConfig{Token: "token"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const secret = "4d5b0c1a9e8f7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a392817060f1e"
+
+	for _, way := range []struct{ name, env, input string }{
+		{"the secret in the environment, as chasen-server bucket on the server reads it", secret, ""},
+		{"the secret as the first line of the input, as chasen bucket sends it through the API", "", secret + "\n"},
+		{"the secret that a person types, with the line end of a terminal", "", secret + "\r\n"},
+	} {
+		t.Run(way.name, func(t *testing.T) {
+			server(t)
+			t.Setenv("S3_SECRET_ACCESS_KEY", way.env)
+			input(t, way.input)
+			store := r2Store(t, "the-key-id", secret)
+
+			err := serverBucket([]string{"--endpoint", store, "--region", "auto", "--name", "backups", "--access-key-id", "the-key-id"})
+
+			cfg, _ := loadServerConfig()
+			if err != nil || cfg.Backup.S3 == nil || cfg.Backup.S3.SecretAccessKey != secret {
+				t.Errorf("err = %v, bucket = %+v, want the bucket saved with the secret", err, cfg.Backup.S3)
+			}
+		})
+	}
+
+	t.Run("a wrong secret is refused, and nothing changes", func(t *testing.T) {
+		server(t)
+		t.Setenv("S3_SECRET_ACCESS_KEY", "")
+		input(t, "not-the-secret\n")
+		store := r2Store(t, "the-key-id", secret)
+
+		err := serverBucket([]string{"--endpoint", store, "--region", "auto", "--name", "backups", "--access-key-id", "the-key-id"})
+
+		cfg, _ := loadServerConfig()
+		if err == nil || !strings.Contains(err.Error(), "AccessDenied") || cfg.Backup.S3 != nil {
+			t.Errorf("err = %v, bucket = %+v, want AccessDenied and no bucket", err, cfg.Backup.S3)
 		}
 	})
 }
