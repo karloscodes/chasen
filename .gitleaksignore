@@ -1,4 +1,6 @@
-# Made-up values in tests, not real secrets: a test app's key and a test
-# docker login, both written to a temp directory.
+# Made-up values in tests, not real secrets: a test app's key, a test
+# docker login, both written to a temp directory, and the secret of the fake
+# S3 store of the bucket test.
 80ebbf5ac6261f5a77a2b74c53b2af3c84877651:cmd/chasen-server/e2e_test.go:generic-api-key:318
 bb4f5839bf477c696557109d33df026976471dfc:cmd/chasen/client_test.go:generic-api-key:175
+b5b11a1bae4c31649cc346deafa07bc4de88ec36:cmd/chasen-server/bucket_test.go:generic-api-key:135
