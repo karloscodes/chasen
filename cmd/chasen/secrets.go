@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -254,8 +255,8 @@ func editSecrets() error {
 	run := exec.Command("sh", "-c", editorCommand(editor)+` "$1"`, "sh", path)
 	run.Stdin, run.Stdout, run.Stderr = os.Stdin, os.Stdout, os.Stderr
 	opened := time.Now()
-	if err := run.Run(); err != nil {
-		return fmt.Errorf("the editor failed (%w). Nothing changed", err)
+	if err := runEditor(run); err != nil {
+		return err
 	}
 	edited, err := os.ReadFile(path)
 	if err != nil {
@@ -279,6 +280,35 @@ func editSecrets() error {
 	}
 	fmt.Printf("Encrypted and saved %s. Commit it.\n", secretsFile)
 	return nil
+}
+
+// runEditor runs the editor, and chasen lives until the editor ends, so it
+// removes the decrypted file. Ctrl-C reaches the editor too, and the editor
+// decides what it means: in vim it only leaves insert mode. A stop or a closed
+// terminal goes on to the editor and saves nothing.
+func runEditor(run *exec.Cmd) error {
+	interrupted, stopped := make(chan os.Signal, 1), make(chan os.Signal, 1)
+	signal.Notify(interrupted, os.Interrupt)
+	signal.Notify(stopped, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(interrupted)
+	defer signal.Stop(stopped)
+
+	if err := run.Start(); err != nil {
+		return fmt.Errorf("the editor failed (%w). Nothing changed", err)
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- run.Wait() }()
+	select {
+	case err := <-ended:
+		if err != nil {
+			return fmt.Errorf("the editor failed (%w). Nothing changed", err)
+		}
+		return nil
+	case stop := <-stopped:
+		run.Process.Signal(stop)
+		<-ended
+		return fmt.Errorf("chasen stopped (%s) while the editor was open. Nothing changed", stop)
+	}
 }
 
 // The editors with a window that come back at once: the command returns

@@ -1,6 +1,9 @@
 package main
 
 import (
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -31,6 +34,27 @@ func typeInEditor(t *testing.T, lines string) {
 		t.Fatal(err)
 	}
 	t.Setenv("EDITOR", script)
+}
+
+// signalInEditor makes $EDITOR a script that sends the signal to chasen, as a
+// terminal does, and then adds the lines to the file, unless the signal ends
+// it. opened returns the path of the file that the editor opened.
+func signalInEditor(t *testing.T, signal, lines string) (opened func() string) {
+	t.Helper()
+	dir := t.TempDir()
+	script, record := filepath.Join(dir, "editor.sh"), filepath.Join(dir, "opened")
+	editor := fmt.Sprintf("#!/bin/sh\nprintf %%s \"$1\" > %s\nkill -%s %d\nsleep 0.3\nprintf '%s' >> \"$1\"\n", record, signal, os.Getpid(), lines)
+	if err := os.WriteFile(script, []byte(editor), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("EDITOR", script)
+	return func() string {
+		path, err := os.ReadFile(record)
+		if err != nil || len(path) == 0 {
+			t.Fatalf("the editor did not open a file (%v)", err)
+		}
+		return string(path)
+	}
 }
 
 func TestSecrets(t *testing.T) {
@@ -107,6 +131,39 @@ func TestSecrets(t *testing.T) {
 
 		if after, _ := os.ReadFile("chasen.secrets.enc"); err != nil || string(after) != string(before) {
 			t.Errorf("the file changed (%v): git would show a change where there is none", err)
+		}
+	})
+
+	t.Run("Ctrl-C while the editor is open belongs to the editor: the edit counts, and the text leaves the disk", func(t *testing.T) {
+		secretsApp(t)
+		opened := signalInEditor(t, "INT", `TOKEN=typed-after-ctrl-c\n`)
+
+		err := editSecrets()
+
+		if stored, _ := storedSecrets(); err != nil || stored["TOKEN"] != "typed-after-ctrl-c" {
+			t.Errorf("stored = %v (%v), want the edit", stored, err)
+		}
+		if _, err := os.Stat(opened()); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("the decrypted file is still on the disk (%v)", err)
+		}
+	})
+
+	t.Run("a stop while the editor is open saves nothing, and the text leaves the disk", func(t *testing.T) {
+		for _, stop := range []string{"TERM", "HUP"} {
+			secretsApp(t)
+			opened := signalInEditor(t, stop, `TOKEN=typed-after-the-stop\n`)
+
+			err := editSecrets()
+
+			if err == nil || !strings.Contains(err.Error(), "Nothing changed") {
+				t.Errorf("SIG%s: err = %v, want that nothing changed", stop, err)
+			}
+			if _, err := os.Stat("chasen.secrets.enc"); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("SIG%s: chasen.secrets.enc exists (%v), want no save", stop, err)
+			}
+			if _, err := os.Stat(opened()); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("SIG%s: the decrypted file is still on the disk (%v)", stop, err)
+			}
 		}
 	})
 
