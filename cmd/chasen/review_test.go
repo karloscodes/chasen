@@ -28,6 +28,16 @@ func TestReviewOfTheAppFile(t *testing.T) {
 		}
 	})
 
+	t.Run("a replica_every out of range is an error: the deploy stops", func(t *testing.T) {
+		app := appFile{Name: "shop", ReplicaEvery: "31m"}
+
+		output, stopped := review(reviewAppFile(app, true, ""))
+
+		if !strings.Contains(output, `Error: chasen.yml: invalid replica_every "31m"`) || !stopped {
+			t.Errorf("stopped = %v, output:\n%s", stopped, output)
+		}
+	})
+
 	t.Run("what no server accepts is an error: the deploy stops", func(t *testing.T) {
 		app := appFile{Name: "shop", Env: map[string]string{"PORT": "3000"}, Port: 70000, Health: "up", Volumes: []string{"/a/data", "/b/data"}}
 

@@ -289,6 +289,7 @@ Each finding says what is wrong, what to write, and which page explains it.
 | `private:` has an address that the internet reaches, or is `false` | error |
 | `env:` or `secrets:` has a name that Chasen sets itself (`PORT`, `BASE_URL`, and the others of [the standard](../STANDARD.md#4-environment)). `SECRET_KEY_BASE` in `secrets:` is right: then the key is yours | error |
 | `registry.password` holds a token, not the name of a secret | error |
+| `replica_every:` is not an interval from 1s to 30m | error |
 | The image declares several ports, none is 80, and `chasen.yml` has no `port:` | error |
 | The image has no command (`CMD` or `ENTRYPOINT`) | error |
 | A Rails app has credentials and no `RAILS_MASTER_KEY`: no key file on this computer, and none in the secrets | warning |
