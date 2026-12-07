@@ -16,6 +16,8 @@ import (
 
 	"github.com/benbjohnson/litestream"
 	lss3 "github.com/benbjohnson/litestream/s3"
+
+	"github.com/karloscodes/chasen/protocol"
 )
 
 // The live replica. Litestream is inside this binary. `chasen-server replicate`
@@ -123,11 +125,7 @@ const (
 // and uploads it at once. A longer one would only delay the same uploads, and
 // leave the replica behind its database for up to an interval, which the
 // alerts count (replicaMayBeBehind).
-const (
-	defaultReplicaEvery = time.Minute
-	minReplicaEvery     = time.Second
-	maxReplicaEvery     = 30 * time.Minute
-)
+const defaultReplicaEvery = time.Minute
 
 // replicaCleanupEvery is how often Litestream looks for the files of changes
 // (level 0) that it may delete. Each look lists every merged file of the
@@ -141,6 +139,16 @@ const replicaCleanupEvery = 5 * time.Minute
 // replicaEvery returns how often the live replica of the server uploads the changes.
 func replicaEvery(cfg serverConfig) time.Duration {
 	return cmp.Or(cfg.Backup.ReplicaEvery, defaultReplicaEvery)
+}
+
+// appReplicaEvery returns how often the live replica uploads the changes of
+// an app: `replica_every:` in its chasen.yml, or the interval of the server.
+func appReplicaEvery(settings protocol.Settings, cfg serverConfig) time.Duration {
+	every, err := time.ParseDuration(settings.ReplicaEvery)
+	if err != nil || every < protocol.MinReplicaEvery || every > protocol.MaxReplicaEvery {
+		return replicaEvery(cfg)
+	}
+	return every
 }
 
 // shortDuration says an interval the way a person types it: 1s, 30s, 1m, 1m30s.
@@ -189,7 +197,6 @@ func replicate(ctx context.Context, cfg serverConfig) error {
 	store := litestream.NewStore(nil, litestream.DefaultCompactionLevels)
 	store.SnapshotInterval, store.SnapshotRetention = replicaFullCopyEvery, replicaKeepsFullCopies
 	store.L0RetentionCheckInterval = replicaCleanupEvery
-	every := replicaEvery(cfg)
 	if err := store.Open(ctx); err != nil {
 		return err
 	}
@@ -198,14 +205,17 @@ func replicate(ctx context.Context, cfg serverConfig) error {
 	for {
 		current := map[string]os.FileInfo{}
 		clients := map[string]*lss3.ReplicaClient{}
+		intervals := map[string]time.Duration{}
 		apps, err := listApps()
 		if err != nil {
 			slog.Error("cannot read the apps", "error", err)
 		}
 		for name := range apps {
-			if !backedUp(name) {
-				continue
+			settings, err := loadSettings(name)
+			if err == nil && settings.NoBackup {
+				continue // backup: false in chasen.yml
 			}
+			every := appReplicaEvery(settings, cfg)
 			// The search leaves the registered databases closed: to open and
 			// close one would drop the locks of its replica.
 			dbs, err := findDatabases(appDir(name), registered)
@@ -216,17 +226,19 @@ func replicate(ctx context.Context, cfg serverConfig) error {
 				path := filepath.Join(appDir(name), rel)
 				// Lstat, and no link in the path: see paths.go.
 				if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() && linkFree(appDir(name), path) {
-					current[path], clients[path] = info, replicaClient(cfg.Backup.S3, name, rel)
+					current[path], clients[path], intervals[path] = info, replicaClient(cfg.Backup.S3, name, rel), every
 				}
 			}
 		}
 
-		// A restore replaces the file of a database. The replica must start again on the new file.
+		// A restore replaces the file of a database. The replica must start
+		// again on the new file. A new interval of the app (its next deploy)
+		// starts it again too: a last sync, then the new interval.
 		for path, info := range registered {
 			// Litestream opens the file itself, a moment after the check. When
 			// the file it opened is not the one that was checked, it stops.
 			opened := replicas[path].FileInfo()
-			if now, ok := current[path]; !ok || !os.SameFile(info, now) || (opened != nil && !os.SameFile(info, opened)) {
+			if now, ok := current[path]; !ok || !os.SameFile(info, now) || (opened != nil && !os.SameFile(info, opened)) || replicas[path].MonitorInterval != intervals[path] {
 				if err := store.UnregisterDB(ctx, path); err != nil {
 					slog.Error("cannot stop the replica", "db", path, "error", err)
 				}
@@ -241,7 +253,7 @@ func replicate(ctx context.Context, cfg serverConfig) error {
 			// The database writes down its changes once each interval.
 			// The replica uploads that file within a second (see replicaEvery).
 			db := litestream.NewDB(path)
-			db.MonitorInterval = every
+			db.MonitorInterval = intervals[path]
 			db.Replica = litestream.NewReplicaWithClient(db, clients[path])
 			if err := store.RegisterDB(db); err != nil {
 				slog.Error("cannot start the replica", "db", path, "error", err)

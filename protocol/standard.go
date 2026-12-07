@@ -10,6 +10,14 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
+)
+
+// The interval of the live replica, for a server (`chasen bucket --every`)
+// and for an app (`replica_every:` in chasen.yml).
+const (
+	MinReplicaEvery = time.Second
+	MaxReplicaEvery = 30 * time.Minute
 )
 
 // The standard (STANDARD.md), the part that needs no Docker: what the
@@ -150,6 +158,11 @@ func (s Settings) Check() error {
 		problems = append(problems, errors.New("SECRET_KEY_BASE and PRIVATE_KEY are one secret in Chasen, and they have two values. Keep one of them in `secrets:`"))
 	case key != "" && len(key) < 32:
 		problems = append(problems, errors.New("the secret key is too short: use 32 characters or more. Make one: openssl rand -hex 32"))
+	}
+	if s.ReplicaEvery != "" {
+		if every, err := time.ParseDuration(s.ReplicaEvery); err != nil || every < MinReplicaEvery || every > MaxReplicaEvery {
+			problems = append(problems, fmt.Errorf("invalid replica_every %q: use an interval from 1s to 30m, like 1m", s.ReplicaEvery))
+		}
 	}
 	if s.Image != "" && !imageRe.MatchString(s.Image) {
 		problems = append(problems, fmt.Errorf("invalid image %q: use the form ghcr.io/you/app:tag, in lowercase", s.Image))

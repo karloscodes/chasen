@@ -426,7 +426,9 @@ func serverBucket(args []string) error {
 			return nil
 		}
 		fmt.Printf("Bucket %s at %s (region %s)\n", cfg.Backup.S3.Bucket, cfg.Backup.S3.Endpoint, cfg.Backup.S3.Region)
-		fmt.Printf("The live replica uploads the changes every %s. Change it: chasen bucket --every <1s to 30m>\n\n", shortDuration(replicaEvery(cfg)))
+		fmt.Printf("The live replica uploads the changes every %s. Change it: chasen bucket --every <1s to 30m>\n", shortDuration(replicaEvery(cfg)))
+		fmt.Print(ownIntervals(cfg))
+		fmt.Println()
 		// What it holds, so its size and its growth are not a guess.
 		objects, err := cfg.Backup.S3.objects("")
 		if err != nil {
@@ -446,8 +448,8 @@ func serverBucket(args []string) error {
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if *every != 0 && (*every < minReplicaEvery || *every > maxReplicaEvery) {
-		return fmt.Errorf("--every must be from %s to %s: nothing changed", shortDuration(minReplicaEvery), shortDuration(maxReplicaEvery))
+	if *every != 0 && (*every < protocol.MinReplicaEvery || *every > protocol.MaxReplicaEvery) {
+		return fmt.Errorf("--every must be from %s to %s: nothing changed", shortDuration(protocol.MinReplicaEvery), shortDuration(protocol.MaxReplicaEvery))
 	}
 	// --every alone changes only how often the replica uploads: no secret, no new bucket.
 	if *every != 0 && s3.Endpoint == "" && s3.Bucket == "" && s3.AccessKeyID == "" {
@@ -502,6 +504,22 @@ func serverBucket(args []string) error {
 	fmt.Printf("Backups now go to the bucket %s, and the live replica starts.\n", s3.Bucket)
 	restartReplica()
 	return nil
+}
+
+// ownIntervals says which apps have an interval of their own:
+// `replica_every:` in their chasen.yml.
+func ownIntervals(cfg serverConfig) string {
+	apps, err := listApps()
+	if err != nil {
+		return ""
+	}
+	var out strings.Builder
+	for _, name := range engine.ListAppsSorted(apps) {
+		if settings, err := loadSettings(name); err == nil && settings.ReplicaEvery != "" && !settings.NoBackup {
+			fmt.Fprintf(&out, "  %s uploads every %s: replica_every in its chasen.yml\n", name, shortDuration(appReplicaEvery(settings, cfg)))
+		}
+	}
+	return out.String()
 }
 
 // restartReplica stops the replica daemon, if one runs. It makes a last sync,

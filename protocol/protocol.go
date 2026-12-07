@@ -68,6 +68,10 @@ type Settings struct {
 	// false` in chasen.yml, for an app whose data is made again at each
 	// start, like a demo.
 	NoBackup bool `json:"no_backup,omitempty"`
+	// ReplicaEvery is how often the live replica uploads the changes of the
+	// databases of the app: `replica_every: 1m` in chasen.yml. Empty is the
+	// interval of the server, `chasen bucket --every`.
+	ReplicaEvery string `json:"replica_every,omitempty"`
 
 	Env           map[string]string `json:"env"`
 	Port          int               `json:"port,omitempty"`

@@ -44,6 +44,9 @@ type appFile struct {
 	// Backup is false for an app whose data needs no backup: a demo that
 	// makes its data again at each start. Without the key, the app is backed up.
 	Backup *bool `yaml:"backup"`
+	// ReplicaEvery is how often the live replica uploads the changes of this
+	// app: 1s to 30m. Without the key, the interval of the server.
+	ReplicaEvery string `yaml:"replica_every"`
 
 	// Cron is the commands that the server runs in the container on a
 	// schedule, in UTC.

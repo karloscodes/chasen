@@ -13,6 +13,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/karloscodes/chasen/internal/engine"
+	"github.com/karloscodes/chasen/protocol"
 )
 
 // A store that has the bucket already, the way Hetzner answers for a bucket
@@ -277,6 +280,26 @@ func TestReplicaEvery(t *testing.T) {
 		}
 		if cfg, _ := loadServerConfig(); replicaEvery(cfg) != 30*time.Second {
 			t.Errorf("the interval = %s, want 30s", replicaEvery(cfg))
+		}
+	})
+
+	t.Run("chasen bucket names the apps with an interval of their own", func(t *testing.T) {
+		server(t, true)
+		for _, name := range []string{"suppyhq", "tools"} {
+			if err := saveApp(name, engine.AppConfig{Image: "chasen.invalid/" + name + ":1", Domain: name + ".localhost"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := saveSettings("suppyhq", protocol.Settings{ReplicaEvery: "1m"}); err != nil {
+			t.Fatal(err)
+		}
+		cfg, _ := loadServerConfig()
+		cfg.Backup.ReplicaEvery = 30 * time.Minute
+
+		out := ownIntervals(cfg)
+
+		if out != "  suppyhq uploads every 1m: replica_every in its chasen.yml\n" {
+			t.Errorf("ownIntervals = %q, want suppyhq and not tools", out)
 		}
 	})
 

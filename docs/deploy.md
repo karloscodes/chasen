@@ -324,6 +324,8 @@ memory: 1g              # the most memory the app may use. The default is 512m
 
 # For an app whose data needs no backup, like a demo that makes its data again at each start.
 backup: false
+# How often the live replica uploads the changes of this app: 1s to 30m. Without it, the interval of the server. See Backups.
+replica_every: 1m
 
 # Not on the internet: 127.0.0.1 of the server, or its address in your VPN. See Private apps.
 private: true

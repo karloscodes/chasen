@@ -48,3 +48,24 @@ func TestMemory(t *testing.T) {
 		})
 	}
 }
+
+// replica_every in chasen.yml: the range of chasen bucket --every.
+func TestReplicaEvery(t *testing.T) {
+	for _, c := range []struct{ every, want string }{
+		{"", ""},
+		{"1s", ""},
+		{"1m", ""},
+		{"30m", ""},
+		{"500ms", "invalid replica_every"},
+		{"31m", "invalid replica_every"},
+		{"1 minute", "invalid replica_every"},
+	} {
+		err := Settings{ReplicaEvery: c.every}.Check()
+		if c.want == "" && err != nil {
+			t.Errorf("replica_every %q: Check() = %v, want no error", c.every, err)
+		}
+		if c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("replica_every %q: Check() = %v, want an error with %q", c.every, err, c.want)
+		}
+	}
+}

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/karloscodes/chasen/internal/engine"
+	"github.com/karloscodes/chasen/protocol"
 )
 
 // The live replica against a real S3 store. The app writes from a process of
@@ -202,6 +203,45 @@ func TestOffsiteLiveReplica(t *testing.T) {
 		}
 		if strings.Contains(static, "live") {
 			t.Errorf("backups static = %q, want no live replica: the app has no database", static)
+		}
+	})
+
+	t.Run("an app with replica_every uploads at its own interval, and the others at the interval of the server", func(t *testing.T) {
+		cfg := liveBucket(t)
+		cfg.Backup.ReplicaEvery = time.Minute
+		shop := liveServer(t, "shop", "production.sqlite3")
+		if err := saveApp("blog", engine.AppConfig{Image: "chasen.invalid/blog:1", Domain: "blog.localhost"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(dataDir("blog"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		blog := filepath.Join(dataDir("blog"), "production.sqlite3")
+		appWrite(t, shop, "PRAGMA journal_mode = wal; CREATE TABLE orders (name, body)")
+		appWrite(t, blog, "PRAGMA journal_mode = wal; CREATE TABLE orders (name, body)")
+		stop := startReplica(t, cfg)
+		waitForReplica(t, "shop", 1, nil)
+		waitForReplica(t, "blog", 1, nil)
+		// The next deploy of the blog saves its replica_every, while the replica runs.
+		if err := saveSettings("blog", protocol.Settings{ReplicaEvery: "2s"}); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Second) // the scan registers the blog again: every 100 ms in the tests
+		shopBefore := changeFiles(t, cfg, "shop", "storage/production.sqlite3")
+		blogBefore := changeFiles(t, cfg, "blog", "storage/production.sqlite3")
+
+		heavyWrites(t, blog, 6*time.Second, 10)
+		heavyWrites(t, shop, 6*time.Second, 10)
+
+		blogUploads := changeFiles(t, cfg, "blog", "storage/production.sqlite3") - blogBefore
+		shopUploads := changeFiles(t, cfg, "shop", "storage/production.sqlite3") - shopBefore
+		stop()
+		t.Logf("in 6 seconds of writes, the blog uploaded %d times, the shop %d times", blogUploads, shopUploads)
+		if blogUploads < 2 {
+			t.Errorf("the blog uploaded %d times, want one each 2 seconds: its own interval", blogUploads)
+		}
+		if shopUploads != 0 {
+			t.Errorf("the shop uploaded %d times, want none before the minute of the server", shopUploads)
 		}
 	})
 

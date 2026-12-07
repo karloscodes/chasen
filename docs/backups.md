@@ -27,14 +27,30 @@ The server creates the bucket when it does not exist, and writes a test file to 
 
 ## How often the live replica uploads
 
-The live replica uploads the changes of each database once a minute. Choose another interval, from 1 second to 30 minutes:
+The live replica uploads the changes of each database once a minute. Choose another interval, from 1 second to 30 minutes, for the whole server or for one app.
+
+### For the server
 
 ```bash
-chasen bucket --every 10s   # the bucket and its key stay as they are
-chasen bucket               # shows the interval, and what the bucket holds
+chasen bucket --every 30m   # every app of the server, except an app with its own interval
+chasen bucket               # shows the intervals, and what the bucket holds
 ```
 
-The interval is what a server that dies loses: the writes of the last interval. It is also what the bucket costs. A store like Cloudflare R2 or Amazon S3 charges for each upload, not only for the space. We counted the requests of a database that writes 5 times a second. With `--every 1s`, it uploads every second: 86,400 times a day. With `--every 1m`, it made about 10,000 requests a day in all: two uploads each minute, and the merges and lists that follow them. A database with no writes makes no uploads. Choose the longest interval whose loss you accept: 30 minutes can be right for an internal tool.
+The bucket and its key stay as they are. The replica makes a last sync, and starts again with the new interval within a few seconds.
+
+### For one app
+
+Give the app its own interval in its `chasen.yml`, then deploy it:
+
+```yaml
+replica_every: 1m
+```
+
+The app keeps this interval, and the other apps of the server keep the interval of the server. To go back to the interval of the server, remove the key and deploy. `chasen bucket` lists the apps that have their own interval.
+
+### What to choose
+
+The interval is what a server that dies loses: the writes of the last interval. It is also what the bucket costs. A store like Cloudflare R2 or Amazon S3 charges for each upload, not only for the space. We counted the requests of a database that writes 5 times a second. With `--every 1s`, it uploads every second: 86,400 times a day. With `--every 1m`, it made about 10,000 requests a day in all: two uploads each minute, and the merges and lists that follow them. A database with no writes makes no uploads. Choose the longest interval whose loss you accept: 30 minutes can be right for an internal tool. A server can mix them: internal tools at `--every 30m`, and the one app with customers at `replica_every: 1m`.
 
 ## Restore
 
