@@ -551,10 +551,11 @@ func serverBackups(name string) error {
 	if len(all) == 0 {
 		fmt.Println("No backups.")
 	}
-	if cfg.Backup.S3 != nil {
-		if dbs, err := liveDatabases(name, cfg.Backup.S3); err == nil && len(dbs) > 0 {
-			fmt.Println("live              offsite, continuous")
-		}
+	// The rule of `status`: the daemon runs. Not a list of the bucket: a client
+	// asks for the backups often, and each list is a request that a store like
+	// R2 charges, one for each 1,000 files of the replica.
+	if cfg.Backup.S3 != nil && backedUp(name) && replicaPID() != 0 {
+		fmt.Println("live              offsite, continuous")
 	}
 	return nil
 }
