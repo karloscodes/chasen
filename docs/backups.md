@@ -46,7 +46,7 @@ Give the app its own interval in its `chasen.yml`, then deploy it:
 replica_every: 1m
 ```
 
-The app keeps this interval, and the other apps of the server keep the interval of the server. To go back to the interval of the server, remove the key and deploy. `chasen bucket` lists the apps that have their own interval.
+The app keeps this interval, and the other apps of the server keep the interval of the server. To go back to the interval of the server, remove the key and deploy. `chasen bucket` lists the apps that have their own interval. The key needs chasen-server v0.16.0 or newer: an older server ignores it, and the app keeps the interval of the server. A server updates itself each night, or now with `chasen-server update` on the server.
 
 ### What to choose
 
