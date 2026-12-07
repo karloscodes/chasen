@@ -277,3 +277,24 @@ func TestOutputInATerminal(t *testing.T) {
 		}
 	})
 }
+
+// chasen bucket --every needs no secret: the flag package reads one or two
+// dashes, with = or not, so the CLI does too.
+func TestOnlyEvery(t *testing.T) {
+	for _, c := range []struct {
+		args []string
+		want bool
+	}{
+		{[]string{"--every", "30s"}, true},
+		{[]string{"-every", "30s"}, true},
+		{[]string{"--every=30s"}, true},
+		{[]string{"-every=30s"}, true},
+		{[]string{"--every", "30s", "--region", "eu"}, false},
+		{[]string{"--endpoint", "https://store.example", "--name", "b", "--access-key-id", "id"}, false},
+		{nil, false},
+	} {
+		if got := onlyEvery(c.args); got != c.want {
+			t.Errorf("onlyEvery(%q) = %v, want %v", c.args, got, c.want)
+		}
+	}
+}

@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -230,6 +232,54 @@ func TestReplicaEvery(t *testing.T) {
 		}
 	})
 
+	t.Run("--every with a part of a bucket changes nothing", func(t *testing.T) {
+		server(t, true)
+
+		err := serverBucket([]string{"--every", "30s", "--region", "eu"})
+
+		if err == nil || !strings.Contains(err.Error(), "nothing changed") {
+			t.Errorf("err = %v, want a refusal", err)
+		}
+		if cfg, _ := loadServerConfig(); replicaEvery(cfg) != time.Minute || cfg.Backup.S3.Region != "auto" {
+			t.Errorf("the interval = %s, the region = %s, want 1m and auto as before", replicaEvery(cfg), cfg.Backup.S3.Region)
+		}
+	})
+
+	// A restore holds the lock of the replica while it stops the app and
+	// swaps its databases. A new interval restarts the daemon, not the restore.
+	t.Run("a restore that runs finishes, and the interval is saved", func(t *testing.T) {
+		server(t, true)
+		if replicaLock != nil { // the lock of the server of another test
+			replicaLock.Close()
+			replicaLock = nil
+		}
+		marks := filepath.Join(t.TempDir(), "marks")
+		restore := exec.Command(os.Args[0], "-test.run=^TestRestoreProcess$")
+		restore.Env = append(os.Environ(), "CHASEN_TEST_RESTORE_MARKS="+marks)
+		if err := restore.Start(); err != nil {
+			t.Fatal(err)
+		}
+		for range 100 {
+			if b, _ := os.ReadFile(marks); string(b) == "held" {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+
+		err := serverBucket([]string{"--every", "30s"})
+
+		if err != nil {
+			t.Fatal(err)
+		}
+		waited := restore.Wait()
+		if b, _ := os.ReadFile(marks); waited != nil || string(b) != "finished" {
+			t.Errorf("the restore ended with %v after %q, want it finished", waited, b)
+		}
+		if cfg, _ := loadServerConfig(); replicaEvery(cfg) != 30*time.Second {
+			t.Errorf("the interval = %s, want 30s", replicaEvery(cfg))
+		}
+	})
+
 	t.Run("a server with no bucket has no replica to change", func(t *testing.T) {
 		server(t, false)
 
@@ -239,4 +289,19 @@ func TestReplicaEvery(t *testing.T) {
 			t.Errorf("err = %v, want to set the bucket first", err)
 		}
 	})
+}
+
+// TestRestoreProcess holds the lock of the replica for 2 seconds, as a
+// restore does. It runs only as a process of TestReplicaEvery.
+func TestRestoreProcess(t *testing.T) {
+	marks := os.Getenv("CHASEN_TEST_RESTORE_MARKS")
+	if marks == "" {
+		t.Skip("a restore for TestReplicaEvery: only as its process")
+	}
+	if err := pauseReplica(); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(marks, []byte("held"), 0644)
+	time.Sleep(2 * time.Second)
+	os.WriteFile(marks, []byte("finished"), 0644)
 }

@@ -451,6 +451,15 @@ func serverBucket(args []string) error {
 	}
 	// --every alone changes only how often the replica uploads: no secret, no new bucket.
 	if *every != 0 && s3.Endpoint == "" && s3.Bucket == "" && s3.AccessKeyID == "" {
+		others := 0
+		flags.Visit(func(f *flag.Flag) {
+			if f.Name != "every" {
+				others++
+			}
+		})
+		if others > 0 {
+			return errors.New("--every goes alone, or with --endpoint, --name, and --access-key-id: nothing changed")
+		}
 		if cfg.Backup.S3 == nil {
 			return errors.New("this server has no bucket, so it has no live replica: set the bucket first")
 		}
@@ -496,11 +505,20 @@ func serverBucket(args []string) error {
 }
 
 // restartReplica stops the replica daemon, if one runs. It makes a last sync,
-// and the API starts it again in a few seconds, with the settings of now.
+// and the API starts it again in a few seconds, with the settings of now. A
+// restore holds the same lock while it stops the app and swaps its databases:
+// it is not the daemon, and it must finish. The daemon that waits behind it
+// reads the settings once it has the lock.
 func restartReplica() {
-	if pid := replicaPID(); pid != 0 {
-		syscall.Kill(pid, syscall.SIGTERM)
+	pid := replicaPID()
+	if pid == 0 {
+		return
 	}
+	args, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
+	if err != nil || !slices.Contains(strings.Split(string(args), "\x00"), "replicate") {
+		return
+	}
+	syscall.Kill(pid, syscall.SIGTERM)
 }
 
 // engine returns the matcha deployer for an app. Chasen keeps its apps in its
@@ -1522,7 +1540,7 @@ func serverStatus(name string) error {
 		last = stamps[0]
 	}
 	replica := "off"
-	if replicaPID() != 0 {
+	if replicaPID() != 0 && replicating(name) {
 		replica = "live"
 		if behind, _ := replicasBehind(name, time.Now()); len(behind) > 0 {
 			replica = "behind. Run: chasen verify, and check docker logs chasen-server on the server"

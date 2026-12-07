@@ -34,7 +34,7 @@ chasen bucket --every 10s   # the bucket and its key stay as they are
 chasen bucket               # shows the interval, and what the bucket holds
 ```
 
-The interval is what a server that dies loses: the writes of the last interval. It is also what the bucket costs. A store like Cloudflare R2 or Amazon S3 charges for each upload, not only for the space. A database that writes all the time makes one upload each interval: 86,400 a day with `--every 1s`, 1,440 with `--every 1m`. A database with no writes makes no uploads. Choose the longest interval whose loss you accept: 30 minutes can be right for an internal tool.
+The interval is what a server that dies loses: the writes of the last interval. It is also what the bucket costs. A store like Cloudflare R2 or Amazon S3 charges for each upload, not only for the space. We counted the requests of a database that writes 5 times a second. With `--every 1s`, it uploads every second: 86,400 times a day. With `--every 1m`, it made about 10,000 requests a day in all: two uploads each minute, and the merges and lists that follow them. A database with no writes makes no uploads. Choose the longest interval whose loss you accept: 30 minutes can be right for an internal tool.
 
 ## Restore
 
@@ -114,7 +114,7 @@ At each rate, a restore gave back every write. At 5,000 writes a second, the rep
 
 The `-wal` file grows when the app never stops to write: SQLite then has no quiet moment to move the changes into the database. The file gets small again after the burst. If your app writes many rows at once, write them in one transaction.
 
-A longer interval keeps the writes of one interval in the `-wal` file, until the replica copies them. At 1,000 writes a second, the file reached 100 MB with `--every 1m`, against 6.6 MB with `--every 1s`. The replica made 3 uploads in 75 seconds, a restore gave back every write, and no write waited longer than 50 ms. For an app that writes nonstop, a short interval keeps the `-wal` file small, and costs more uploads. With `--every 30m`, the file holds up to 30 minutes of writes.
+A longer interval keeps the writes of one interval in the `-wal` file, until the replica copies them. At 1,000 writes a second, the file reached 100 MB with `--every 1m`, against 6.6 MB with `--every 1s`. At 5,000 writes a second for a minute, it reached 2 GB with `--every 1m`, against 36 MB with `--every 1s`. Every write came back in each restore. So the file holds up to one interval of writes: with `--every 30m`, an app that writes nonstop can fill the disk. Give an app that writes thousands of rows a second a short interval.
 
 ## An app with no backups
 

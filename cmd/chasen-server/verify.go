@@ -138,6 +138,18 @@ func saveReplicaState(positions map[string]replicaPosition, now time.Time) error
 	return tx.Commit()
 }
 
+// replicating says if the replica daemon wrote down a database of the app at
+// its last look: an app with no database, or a new one, has no live replica.
+func replicating(app string) bool {
+	db, err := openServerDB()
+	if err != nil {
+		return false
+	}
+	defer db.Close()
+	var found int
+	return db.QueryRow("SELECT count(*) FROM replica_state WHERE app = ?", app).Scan(&found) == nil && found > 0
+}
+
 // replicasBehind returns one line for each database whose replica has been
 // behind for longer than replicaMayBeBehind. With an app, only its databases.
 func replicasBehind(app string, now time.Time) ([]string, error) {

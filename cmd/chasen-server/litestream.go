@@ -108,10 +108,15 @@ const (
 // 350,000 requests a day, day and night: about $45 a month.
 //
 // Litestream writes down the changes of a database at each interval of the
-// database (DB.MonitorInterval), as one file, and uploads each file on its
-// own. So the interval is the number of uploads: one each second is 86,400 a
-// day for a database that always writes, one each minute is 1,440. It is also
-// what a server that dies loses: the writes of the last interval. The owner
+// database (DB.MonitorInterval), and uploads each file on its own. So the
+// interval sets the number of uploads. A database that writes 5 times a
+// second, measured: with one second, 86,400 uploads a day; with one minute,
+// about 3,100 (a file of changes and one of its checkpoint each minute), and
+// 10,000 requests in all with the merges and their lists. The interval is also
+// what a server that dies loses: the writes of the last interval. And it is
+// what the -wal file holds, because Litestream folds it into the database only
+// at a sync: at 5,000 writes a second, 2 GB with one minute, 36 MB with one
+// second. The owner
 // chooses it with `chasen bucket --every`, up to 30 minutes, for internal
 // tools. The replica keeps the interval of Litestream (Replica.SyncInterval,
 // one second): it looks for a new file each second, which costs no request,
@@ -128,8 +133,9 @@ const (
 // (level 0) that it may delete. Each look lists every merged file of the
 // database (level 1), one request for each 1,000 files, and a busy database
 // has thousands. Litestream does it every 15 seconds, for each database, even
-// with no write: that was most of the requests. The files wait 5 minutes
-// longer in the bucket, and a restore reads them as well.
+// with no write: that was most of the requests. Each merge of a database that
+// writes looks too. The files wait 5 minutes longer in the bucket, and a
+// restore reads them as well.
 const replicaCleanupEvery = 5 * time.Minute
 
 // replicaEvery returns how often the live replica of the server uploads the changes.
@@ -149,6 +155,12 @@ func shortDuration(d time.Duration) string {
 // serverReplicate is the daemon. It replicates each database of each deployed
 // app. Every few seconds it looks for databases that are new, gone, or replaced.
 func serverReplicate() error {
+	// One daemon at a time. A restore holds this lock while it replaces the
+	// databases. The settings come after it: `chasen bucket` may change them
+	// while this process waits.
+	if err := waitForReplicaLock(); err != nil {
+		return err
+	}
 	cfg, err := loadServerConfig()
 	if err != nil {
 		return err
@@ -161,10 +173,6 @@ func serverReplicate() error {
 	// of a developer: on a server the API starts this process.
 	if os.Getenv("CHASEN_DEBUG") != "" {
 		slog.SetLogLoggerLevel(slog.LevelDebug)
-	}
-	// One daemon at a time. A restore holds this lock while it replaces the databases.
-	if err := waitForReplicaLock(); err != nil {
-		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
@@ -230,7 +238,7 @@ func replicate(ctx context.Context, cfg serverConfig) error {
 			if _, ok := registered[path]; ok {
 				continue
 			}
-			// The database writes down its changes as one file each interval.
+			// The database writes down its changes once each interval.
 			// The replica uploads that file within a second (see replicaEvery).
 			db := litestream.NewDB(path)
 			db.MonitorInterval = every
@@ -238,6 +246,13 @@ func replicate(ctx context.Context, cfg serverConfig) error {
 			if err := store.RegisterDB(db); err != nil {
 				slog.Error("cannot start the replica", "db", path, "error", err)
 				continue
+			}
+			// Litestream sets up a database at its first sync, one interval
+			// after the start. Until then a stop makes no last sync, and the
+			// merges wait for it and then warn of a corrupted state. One sync
+			// now sets it up.
+			if err := db.Sync(ctx); err != nil {
+				slog.Error("cannot make the first sync of the replica", "db", path, "error", err)
 			}
 			registered[path], replicas[path] = info, db
 		}

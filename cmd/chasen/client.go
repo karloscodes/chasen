@@ -401,7 +401,7 @@ func bucket(creds credentials, args []string) error {
 		return remote(creds, nil, os.Stdout, "bucket")
 	}
 	// --every alone changes only how often the replica uploads: the bucket and its secret stay.
-	if (len(args) == 2 && args[0] == "--every") || (len(args) == 1 && strings.HasPrefix(args[0], "--every=")) {
+	if onlyEvery(args) {
 		return remote(creds, nil, os.Stdout, append([]string{"bucket"}, args...)...)
 	}
 	secret := os.Getenv("S3_SECRET_ACCESS_KEY")
@@ -418,6 +418,23 @@ func bucket(creds credentials, args []string) error {
 		secret = strings.TrimSpace(string(typed))
 	}
 	return remote(creds, strings.NewReader(secret+"\n"), os.Stdout, append([]string{"bucket"}, args...)...)
+}
+
+// onlyEvery says if the only flag of the arguments is every, in any form
+// that the flag package reads: -every, --every, with = or not.
+func onlyEvery(args []string) bool {
+	every := false
+	for _, arg := range args {
+		if !strings.HasPrefix(arg, "-") {
+			continue
+		}
+		name, _, _ := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+		if name != "every" {
+			return false
+		}
+		every = true
+	}
+	return every
 }
 
 // remote runs one command through the API of a server. It

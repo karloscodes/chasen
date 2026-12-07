@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -11,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -104,7 +106,7 @@ func TestOffsiteLiveReplica(t *testing.T) {
 
 	// Each upload is a request that a store like R2 charges. The interval of
 	// `chasen bucket --every` is the count of uploads, not only their delay.
-	t.Run("the replica uploads the writes of each interval as one file", func(t *testing.T) {
+	t.Run("the interval sets how often the replica uploads, not each write", func(t *testing.T) {
 		cfg := liveBucket(t)
 		cfg.Backup.ReplicaEvery = 3 * time.Second
 		db := liveServer(t, "shop", "production.sqlite3")
@@ -135,6 +137,71 @@ func TestOffsiteLiveReplica(t *testing.T) {
 		loseServerAndRestore(t, cfg, "shop")
 		if got, _ := strconv.Atoi(query(t, filepath.Join(dataDir("shop"), "production.sqlite3"), "SELECT count(*) FROM orders")); got != load.rows {
 			t.Errorf("restored %d orders, want all %d", got, load.rows)
+		}
+	})
+
+	// Litestream sets up a database at its first sync. Before it, a stop
+	// makes no last sync: after a restart of the daemon (a new interval, an
+	// update, a restore), the writes until the first interval were lost.
+	t.Run("a clean stop right after a start keeps every write", func(t *testing.T) {
+		cfg := liveBucket(t)
+		db := liveServer(t, "shop", "production.sqlite3")
+		appWrite(t, db, "PRAGMA journal_mode = wal; CREATE TABLE orders (name); INSERT INTO orders VALUES ('before the restart')")
+		stop := startReplica(t, cfg)
+		waitForReplica(t, "shop", 1, nil)
+		stop()
+
+		cfg.Backup.ReplicaEvery = time.Minute
+		stop = startReplica(t, cfg)
+		time.Sleep(time.Second)
+		appWrite(t, db, "INSERT INTO orders VALUES ('right after the start')")
+		stop()
+
+		loseServerAndRestore(t, cfg, "shop")
+		if got := query(t, filepath.Join(dataDir("shop"), "production.sqlite3"), "SELECT group_concat(name, ', ') FROM orders"); got != "before the restart, right after the start" {
+			t.Errorf("orders = %q, want both: a clean stop makes the last sync", got)
+		}
+	})
+
+	t.Run("backups says live only for an app whose database the replica copies", func(t *testing.T) {
+		cfg := liveBucket(t)
+		cfg.Token = "token"
+		db := liveServer(t, "shop", "production.sqlite3")
+		appWrite(t, db, "PRAGMA journal_mode = wal; CREATE TABLE orders (name)")
+		if err := saveApp("static", engine.AppConfig{Image: "chasen.invalid/static:1", Domain: "static.localhost"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(dataDir("static"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := saveServerConfig(cfg); err != nil {
+			t.Fatal(err)
+		}
+		if replicaLock != nil { // the lock of the server of another test
+			replicaLock.Close()
+			replicaLock = nil
+		}
+		daemon := exec.Command(os.Args[0], "-test.run=^TestReplicaProcess$")
+		daemon.Env = append(os.Environ(), "CHASEN_TEST_REPLICATE=1")
+		if err := daemon.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { daemon.Process.Signal(syscall.SIGTERM); daemon.Wait() })
+		for range 200 {
+			if replicaPID() != 0 && replicating("shop") {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+
+		shop, _ := printed(t, func() error { return serverBackups("shop") })
+		static, _ := printed(t, func() error { return serverBackups("static") })
+
+		if !strings.Contains(shop, "live") {
+			t.Errorf("backups shop = %q, want the live replica", shop)
+		}
+		if strings.Contains(static, "live") {
+			t.Errorf("backups static = %q, want no live replica: the app has no database", static)
 		}
 	})
 
@@ -254,6 +321,33 @@ func longestBehind(app string, stop <-chan struct{}) <-chan time.Duration {
 		}
 	}()
 	return result
+}
+
+// printed runs f and returns what it printed.
+func printed(t *testing.T, f func() error) (string, error) {
+	t.Helper()
+	read, write, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout := os.Stdout
+	os.Stdout = write
+	ferr := f()
+	os.Stdout = stdout
+	write.Close()
+	out, _ := io.ReadAll(read)
+	return string(out), ferr
+}
+
+// TestReplicaProcess is the replica daemon of a live test, in a process of
+// its own as on a server: it holds the lock that replicaPID reads.
+func TestReplicaProcess(t *testing.T) {
+	if os.Getenv("CHASEN_TEST_REPLICATE") == "" {
+		t.Skip("the daemon of a live test: only as its process")
+	}
+	if err := serverReplicate(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // changeFiles counts the files of changes (level 0) of a database in the
