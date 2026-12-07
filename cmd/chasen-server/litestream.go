@@ -107,17 +107,21 @@ const (
 // not the size. With the timers of Litestream, a server with 7 apps sent
 // 350,000 requests a day, day and night: about $45 a month.
 //
-// Litestream writes down the changes of a database at each interval, as one
-// file, and uploads each file on its own. So the interval is the number of
-// uploads: one each second is 86,400 a day for a database that always writes,
-// one each minute is 1,440. It is also what a server that dies loses: the
-// writes of the last interval. The owner chooses it with `chasen bucket
-// --every`. It stays under 5 minutes, half of the time after which `chasen
-// verify` and the alerts call a replica behind (replicaMayBeBehind).
+// Litestream writes down the changes of a database at each interval of the
+// database (DB.MonitorInterval), as one file, and uploads each file on its
+// own. So the interval is the number of uploads: one each second is 86,400 a
+// day for a database that always writes, one each minute is 1,440. It is also
+// what a server that dies loses: the writes of the last interval. The owner
+// chooses it with `chasen bucket --every`, up to 30 minutes, for internal
+// tools. The replica keeps the interval of Litestream (Replica.SyncInterval,
+// one second): it looks for a new file each second, which costs no request,
+// and uploads it at once. A longer one would only delay the same uploads, and
+// leave the replica behind its database for up to an interval, which the
+// alerts count (replicaMayBeBehind).
 const (
 	defaultReplicaEvery = time.Minute
 	minReplicaEvery     = time.Second
-	maxReplicaEvery     = 5 * time.Minute
+	maxReplicaEvery     = 30 * time.Minute
 )
 
 // replicaCleanupEvery is how often Litestream looks for the files of changes
@@ -226,12 +230,11 @@ func replicate(ctx context.Context, cfg serverConfig) error {
 			if _, ok := registered[path]; ok {
 				continue
 			}
-			// The same interval for both: the database writes down the changes
-			// as one file each interval, and the replica uploads it right after.
+			// The database writes down its changes as one file each interval.
+			// The replica uploads that file within a second (see replicaEvery).
 			db := litestream.NewDB(path)
 			db.MonitorInterval = every
 			db.Replica = litestream.NewReplicaWithClient(db, clients[path])
-			db.Replica.SyncInterval = every
 			if err := store.RegisterDB(db); err != nil {
 				slog.Error("cannot start the replica", "db", path, "error", err)
 				continue

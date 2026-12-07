@@ -201,14 +201,14 @@ func TestReplicaEvery(t *testing.T) {
 	t.Run("a new interval is saved, and the bucket stays as it was", func(t *testing.T) {
 		server(t, true)
 
-		err := serverBucket([]string{"--every", "30s"})
+		err := serverBucket([]string{"--every", "30m"})
 
 		if err != nil {
 			t.Fatal(err)
 		}
 		cfg, _ := loadServerConfig()
-		if got := replicaEvery(cfg); got != 30*time.Second {
-			t.Errorf("the interval = %s, want 30s", got)
+		if got := replicaEvery(cfg); got != 30*time.Minute {
+			t.Errorf("the interval = %s, want 30m", got)
 		}
 		if s3 := cfg.Backup.S3; s3 == nil || s3.Bucket != "backups" || s3.SecretAccessKey != "the-secret" {
 			t.Errorf("the bucket = %+v, want the one from before", s3)
@@ -216,7 +216,7 @@ func TestReplicaEvery(t *testing.T) {
 	})
 
 	t.Run("an interval that is too short or too long changes nothing", func(t *testing.T) {
-		for _, every := range []string{"500ms", "10m"} {
+		for _, every := range []string{"500ms", "31m"} {
 			server(t, true)
 
 			err := serverBucket([]string{"--every", every})

@@ -426,7 +426,7 @@ func serverBucket(args []string) error {
 			return nil
 		}
 		fmt.Printf("Bucket %s at %s (region %s)\n", cfg.Backup.S3.Bucket, cfg.Backup.S3.Endpoint, cfg.Backup.S3.Region)
-		fmt.Printf("The live replica uploads the changes every %s. Change it: chasen bucket --every <1s to 5m>\n\n", shortDuration(replicaEvery(cfg)))
+		fmt.Printf("The live replica uploads the changes every %s. Change it: chasen bucket --every <1s to 30m>\n\n", shortDuration(replicaEvery(cfg)))
 		// What it holds, so its size and its growth are not a guess.
 		objects, err := cfg.Backup.S3.objects("")
 		if err != nil {
@@ -442,7 +442,7 @@ func serverBucket(args []string) error {
 	flags.StringVar(&s3.Region, "region", "auto", "the region")
 	flags.StringVar(&s3.Bucket, "name", "", "the name of the bucket")
 	flags.StringVar(&s3.AccessKeyID, "access-key-id", "", "the access key id")
-	every := flags.Duration("every", 0, "how often the live replica uploads the changes, from 1s to 5m")
+	every := flags.Duration("every", 0, "how often the live replica uploads the changes, from 1s to 30m")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -463,7 +463,7 @@ func serverBucket(args []string) error {
 		return nil
 	}
 	if s3.Endpoint == "" || s3.Bucket == "" || s3.AccessKeyID == "" {
-		return errors.New("usage: chasen-server bucket --endpoint <url> --name <bucket> --access-key-id <id> [--region <region>] [--every <1s to 5m>]")
+		return errors.New("usage: chasen-server bucket --endpoint <url> --name <bucket> --access-key-id <id> [--region <region>] [--every <1s to 30m>]")
 	}
 	if *every != 0 {
 		cfg.Backup.ReplicaEvery = *every

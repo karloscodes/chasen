@@ -38,7 +38,7 @@
 | `chasen load` | Show how busy the server is: the load, the memory in use, and the disk of the apps |
 | `chasen overview` | Each app of the server: its state, its version, and the change that runs now. `--json`: every server that you are logged in to, with its apps and alerts, for a desktop. `--watch`: the same JSON again, one line once a minute and every 5 seconds while a deploy runs, on connections that stay open |
 | `chasen alerts` | Show what is wrong with the server, or puts it at risk. See "Alerts" below. `--waybar`: the alerts of every server, for [the top bar of Omarchy](omarchy.md) |
-| `chasen bucket` | Show where the backups of the server go. With `--endpoint`, `--name`, and `--access-key-id`: send them to an S3 bucket too. With `--every <1s to 5m>`: how often the live replica uploads the changes (default 1m) |
+| `chasen bucket` | Show where the backups of the server go. With `--endpoint`, `--name`, and `--access-key-id`: send them to an S3 bucket too. With `--every <1s to 30m>`: how often the live replica uploads the changes (default 1m) |
 
 On the server, as root:
 

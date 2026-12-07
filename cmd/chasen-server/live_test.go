@@ -112,15 +112,25 @@ func TestOffsiteLiveReplica(t *testing.T) {
 		stop := startReplica(t, cfg)
 		synced := waitForReplica(t, "shop", 1, nil)
 		before := changeFiles(t, cfg, "shop", "storage/production.sqlite3")
+		sampling := make(chan struct{})
+		behind := longestBehind("shop", sampling)
 
 		load := heavyWrites(t, db, 9*time.Second, 20)
 		waitForReplica(t, "shop", 1, synced)
+		close(sampling)
 		stop()
 
 		uploads := changeFiles(t, cfg, "shop", "storage/production.sqlite3") - before
 		t.Logf("%d writes in 9 seconds made %d uploads; the WAL grew to %d KB", load.rows, uploads, load.walMax>>10)
 		if uploads > 5 {
 			t.Errorf("%d writes made %d uploads, want one each 3 seconds: 5 at most, with the first and the last", load.rows, uploads)
+		}
+		// The alerts call a replica behind its database for 10 minutes a
+		// failure, and the interval goes up to 30 minutes.
+		if longest := <-behind; longest > 2*time.Second {
+			t.Errorf("the replica stayed behind its database for %s, want an upload at most: not an interval", longest)
+		} else {
+			t.Logf("the replica was behind its database for %s at most", longest.Round(time.Millisecond))
 		}
 		loseServerAndRestore(t, cfg, "shop")
 		if got, _ := strconv.Atoi(query(t, filepath.Join(dataDir("shop"), "production.sqlite3"), "SELECT count(*) FROM orders")); got != load.rows {
@@ -206,6 +216,44 @@ func liveBucket(t *testing.T) serverConfig {
 	// One second, not the default minute: the tests wait for the replica.
 	cfg.Backup.ReplicaEvery = time.Second
 	return cfg
+}
+
+// longestBehind watches the positions that the replica writes down, until
+// stop, and gives the longest time that a database of the app had a
+// transaction that its replica had not.
+func longestBehind(app string, stop <-chan struct{}) <-chan time.Duration {
+	result := make(chan time.Duration, 1)
+	go func() {
+		var longest time.Duration
+		var since time.Time
+		for {
+			select {
+			case <-stop:
+				result <- longest
+				return
+			case <-time.After(50 * time.Millisecond):
+			}
+			db, err := openServerDB()
+			if err != nil {
+				continue
+			}
+			var behind int
+			err = db.QueryRow("SELECT count(*) FROM replica_state WHERE app = ? AND replica_txid < local_txid", app).Scan(&behind)
+			db.Close()
+			if err != nil {
+				continue
+			}
+			if behind == 0 {
+				since = time.Time{}
+				continue
+			}
+			if since.IsZero() {
+				since = time.Now()
+			}
+			longest = max(longest, time.Since(since))
+		}
+	}()
+	return result
 }
 
 // changeFiles counts the files of changes (level 0) of a database in the

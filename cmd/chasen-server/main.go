@@ -16,7 +16,7 @@ Run these on the server, as root:
   setup --domain <base domain>   Start the proxy and the API. Print the login token
   bucket --endpoint <url> --name <bucket> --access-key-id <id>
                                  Set the S3 bucket for offsite backups. Asks for the secret key
-  bucket --every <1s to 5m>      How often the live replica uploads the changes (default 1m)
+  bucket --every <1s to 30m>     How often the live replica uploads the changes (default 1m)
   bucket                         Show the bucket
   settings                       Show the settings of the server
   settings auto_update on|off    Turn the nightly update on or off
