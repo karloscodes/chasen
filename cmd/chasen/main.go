@@ -77,6 +77,9 @@ Run these in the directory of your app:
   bucket --endpoint <url> --name <bucket> --access-key-id <id> [--region <region>]
                          Send the backups to an S3 bucket too, and start the live replica.
                          It asks for the secret access key
+  bucket --every <1s to 5m>
+                         How often the live replica uploads the changes (default 1m). A server
+                         that dies loses the writes of the last interval. Each upload costs a request
 
 Apps that others release run from their image, in any directory:
   deploy <image> [--server <user>@<host>] [--domain <domain>]

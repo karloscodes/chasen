@@ -737,6 +737,12 @@ func TestEndToEnd(t *testing.T) {
 			if !strings.HasPrefix(shown, "Bucket chasen-e2e-") || !strings.Contains(out, "Backups now go to the bucket "+name) {
 				t.Errorf("bucket = %q, set = %q", shown, out)
 			}
+			// How often the replica uploads, through the API, with no secret. One
+			// second: the restores below want the newest writes.
+			t.Setenv("S3_SECRET_ACCESS_KEY", "")
+			if every := must(app, bin, "bucket", "--every", "1s"); !strings.Contains(every, "uploads the changes every 1s") {
+				t.Errorf("bucket --every 1s = %q, want the new interval", every)
+			}
 			replica := ""
 			for range 20 {
 				if replica = must(app, bin, "status"); strings.Contains(replica, "Replica:  live") {
@@ -758,8 +764,8 @@ func TestEndToEnd(t *testing.T) {
 			if !strings.Contains(verified, "ok    the live replica restores") || !strings.Contains(verified, "ok    the snapshot") {
 				t.Errorf("verify = %q, want the live replica and the snapshot restored and checked", verified)
 			}
-			if out := must(app, bin, "bucket"); !strings.Contains(out, "example") || !strings.Contains(out, "LAST COPIED CHANGE") {
-				t.Errorf("bucket = %q, want what the bucket holds for the app", out)
+			if out := must(app, bin, "bucket"); !strings.Contains(out, "example") || !strings.Contains(out, "LAST COPIED CHANGE") || !strings.Contains(out, "every 1s") {
+				t.Errorf("bucket = %q, want the interval, and what the bucket holds for the app", out)
 			}
 		})
 	}

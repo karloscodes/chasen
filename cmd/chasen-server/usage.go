@@ -104,7 +104,7 @@ func bucketUsage(objects []s3Object, now time.Time) string {
 		fmt.Fprintf(w, "  %s\t%s\t%s\t%s\n", l.what, count(levelFiles[l.level], "file"), megabytes(levelSize[l.level]), l.kept)
 	}
 	w.Flush()
-	fmt.Fprintf(&out, "Its oldest file is %s old. After each daily full copy, the full copy of the day before and the files of changes from before it are deleted: the replica holds one full copy and the changes of one to two days, not more. The first cleanup is at the second midnight.\nLAST COPIED CHANGE is the newest file of the replica. An app that writes all the time shows seconds. To prove that a replica restores: chasen verify\n", age(now.Sub(oldest)))
+	fmt.Fprintf(&out, "Its oldest file is %s old. After each daily full copy, the full copy of the day before and the files of changes from before it are deleted: the replica holds one full copy and the changes of one to two days, not more. The first cleanup is at the second midnight.\nLAST COPIED CHANGE is the newest file of the replica. An app that writes all the time shows the interval of the replica at most. To prove that a replica restores: chasen verify\n", age(now.Sub(oldest)))
 	return trimLines(out.String())
 }
 

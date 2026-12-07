@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A store that has the bucket already, the way Hetzner answers for a bucket
@@ -165,6 +166,77 @@ func TestBucketOfAToken(t *testing.T) {
 		cfg, _ := loadServerConfig()
 		if err == nil || !strings.Contains(err.Error(), "AccessDenied") || cfg.Backup.S3 != nil {
 			t.Errorf("err = %v, bucket = %+v, want AccessDenied and no bucket", err, cfg.Backup.S3)
+		}
+	})
+}
+
+// chasen bucket --every changes how often the live replica uploads, and
+// nothing else: it needs no secret, and the bucket stays.
+func TestReplicaEvery(t *testing.T) {
+	server := func(t *testing.T, bucket bool) {
+		t.Helper()
+		t.Setenv("CHASEN_ROOT", t.TempDir())
+		cfg := serverConfig{Token: "token"}
+		if bucket {
+			cfg.Backup.S3 = &s3Config{Endpoint: "https://store.invalid", Region: "auto", Bucket: "backups", AccessKeyID: "the-key-id", SecretAccessKey: "the-secret"}
+		}
+		if err := saveServerConfig(cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("a server that never set it uploads once a minute", func(t *testing.T) {
+		server(t, true)
+
+		cfg, err := loadServerConfig()
+
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := replicaEvery(cfg); got != time.Minute {
+			t.Errorf("the interval = %s, want 1m", got)
+		}
+	})
+
+	t.Run("a new interval is saved, and the bucket stays as it was", func(t *testing.T) {
+		server(t, true)
+
+		err := serverBucket([]string{"--every", "30s"})
+
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, _ := loadServerConfig()
+		if got := replicaEvery(cfg); got != 30*time.Second {
+			t.Errorf("the interval = %s, want 30s", got)
+		}
+		if s3 := cfg.Backup.S3; s3 == nil || s3.Bucket != "backups" || s3.SecretAccessKey != "the-secret" {
+			t.Errorf("the bucket = %+v, want the one from before", s3)
+		}
+	})
+
+	t.Run("an interval that is too short or too long changes nothing", func(t *testing.T) {
+		for _, every := range []string{"500ms", "10m"} {
+			server(t, true)
+
+			err := serverBucket([]string{"--every", every})
+
+			if err == nil || !strings.Contains(err.Error(), "nothing changed") {
+				t.Errorf("--every %s: %v, want a refusal", every, err)
+			}
+			if cfg, _ := loadServerConfig(); replicaEvery(cfg) != time.Minute {
+				t.Errorf("--every %s: the interval = %s, want 1m as before", every, replicaEvery(cfg))
+			}
+		}
+	})
+
+	t.Run("a server with no bucket has no replica to change", func(t *testing.T) {
+		server(t, false)
+
+		err := serverBucket([]string{"--every", "30s"})
+
+		if err == nil || !strings.Contains(err.Error(), "set the bucket first") {
+			t.Errorf("err = %v, want to set the bucket first", err)
 		}
 	})
 }

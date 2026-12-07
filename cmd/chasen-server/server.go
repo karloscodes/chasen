@@ -39,6 +39,9 @@ type serverConfig struct {
 		// complete: its backups stay on its disk.
 		S3           *s3Config `yaml:"s3,omitempty"`
 		HeartbeatURL string    `yaml:"heartbeat_url,omitempty"`
+		// ReplicaEvery is how often the live replica uploads the changes:
+		// `chasen bucket --every`. Zero is the default, defaultReplicaEvery.
+		ReplicaEvery time.Duration `yaml:"-"`
 	} `yaml:"backup,omitempty"`
 	// AutoUpdate turns the nightly update off when it is false. Without the
 	// setting, the server updates itself.
@@ -270,6 +273,8 @@ func readServerConfig() (cfg serverConfig, found bool, err error) {
 	if saved["quiet_alerts"] != "" {
 		cfg.QuietAlerts = strings.Split(saved["quiet_alerts"], ",")
 	}
+	// A value that does not parse is the default: `chasen bucket --every` saves only valid ones.
+	cfg.Backup.ReplicaEvery, _ = time.ParseDuration(saved["replica_every"])
 	if saved["s3_bucket"] != "" {
 		cfg.Backup.S3 = &s3Config{
 			Endpoint:        saved["s3_endpoint"],
@@ -288,6 +293,9 @@ func saveServerConfig(cfg serverConfig) error {
 	values := map[string]string{"domain": cfg.Domain, "token": cfg.Token, "heartbeat_url": cfg.Backup.HeartbeatURL, "quiet_alerts": strings.Join(cfg.QuietAlerts, ",")}
 	if cfg.AutoUpdate != nil {
 		values["auto_update"] = strconv.FormatBool(*cfg.AutoUpdate)
+	}
+	if cfg.Backup.ReplicaEvery != 0 {
+		values["replica_every"] = cfg.Backup.ReplicaEvery.String()
 	}
 	if s3 := cfg.Backup.S3; s3 != nil {
 		values["s3_endpoint"], values["s3_region"], values["s3_bucket"] = s3.Endpoint, s3.Region, s3.Bucket
@@ -417,7 +425,8 @@ func serverBucket(args []string) error {
 			fmt.Println("No bucket. The backups stay on this server.")
 			return nil
 		}
-		fmt.Printf("Bucket %s at %s (region %s)\n\n", cfg.Backup.S3.Bucket, cfg.Backup.S3.Endpoint, cfg.Backup.S3.Region)
+		fmt.Printf("Bucket %s at %s (region %s)\n", cfg.Backup.S3.Bucket, cfg.Backup.S3.Endpoint, cfg.Backup.S3.Region)
+		fmt.Printf("The live replica uploads the changes every %s. Change it: chasen bucket --every <1s to 5m>\n\n", shortDuration(replicaEvery(cfg)))
 		// What it holds, so its size and its growth are not a guess.
 		objects, err := cfg.Backup.S3.objects("")
 		if err != nil {
@@ -433,11 +442,31 @@ func serverBucket(args []string) error {
 	flags.StringVar(&s3.Region, "region", "auto", "the region")
 	flags.StringVar(&s3.Bucket, "name", "", "the name of the bucket")
 	flags.StringVar(&s3.AccessKeyID, "access-key-id", "", "the access key id")
+	every := flags.Duration("every", 0, "how often the live replica uploads the changes, from 1s to 5m")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
+	if *every != 0 && (*every < minReplicaEvery || *every > maxReplicaEvery) {
+		return fmt.Errorf("--every must be from %s to %s: nothing changed", shortDuration(minReplicaEvery), shortDuration(maxReplicaEvery))
+	}
+	// --every alone changes only how often the replica uploads: no secret, no new bucket.
+	if *every != 0 && s3.Endpoint == "" && s3.Bucket == "" && s3.AccessKeyID == "" {
+		if cfg.Backup.S3 == nil {
+			return errors.New("this server has no bucket, so it has no live replica: set the bucket first")
+		}
+		cfg.Backup.ReplicaEvery = *every
+		if err := saveServerConfig(cfg); err != nil {
+			return err
+		}
+		fmt.Printf("The live replica uploads the changes every %s. A server that dies loses at most the writes of the last %s.\n", shortDuration(*every), shortDuration(*every))
+		restartReplica()
+		return nil
+	}
 	if s3.Endpoint == "" || s3.Bucket == "" || s3.AccessKeyID == "" {
-		return errors.New("usage: chasen-server bucket --endpoint <url> --name <bucket> --access-key-id <id> [--region <region>]")
+		return errors.New("usage: chasen-server bucket --endpoint <url> --name <bucket> --access-key-id <id> [--region <region>] [--every <1s to 5m>]")
+	}
+	if *every != 0 {
+		cfg.Backup.ReplicaEvery = *every
 	}
 	// The secret does not go on the command line: other users of the machine
 	// can read it there. It comes from the environment, or as the first line
@@ -462,13 +491,16 @@ func serverBucket(args []string) error {
 		return err
 	}
 	fmt.Printf("Backups now go to the bucket %s, and the live replica starts.\n", s3.Bucket)
+	restartReplica()
+	return nil
+}
 
-	// The replica of the bucket from before, if there was one, stops now. The
-	// API starts it again in a few seconds, with the new bucket.
+// restartReplica stops the replica daemon, if one runs. It makes a last sync,
+// and the API starts it again in a few seconds, with the settings of now.
+func restartReplica() {
 	if pid := replicaPID(); pid != 0 {
 		syscall.Kill(pid, syscall.SIGTERM)
 	}
-	return nil
 }
 
 // engine returns the matcha deployer for an app. Chasen keeps its apps in its

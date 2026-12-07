@@ -102,6 +102,32 @@ func TestOffsiteLiveReplica(t *testing.T) {
 		}
 	})
 
+	// Each upload is a request that a store like R2 charges. The interval of
+	// `chasen bucket --every` is the count of uploads, not only their delay.
+	t.Run("the replica uploads the writes of each interval as one file", func(t *testing.T) {
+		cfg := liveBucket(t)
+		cfg.Backup.ReplicaEvery = 3 * time.Second
+		db := liveServer(t, "shop", "production.sqlite3")
+		appWrite(t, db, "PRAGMA journal_mode = wal; CREATE TABLE orders (name, body)")
+		stop := startReplica(t, cfg)
+		synced := waitForReplica(t, "shop", 1, nil)
+		before := changeFiles(t, cfg, "shop", "storage/production.sqlite3")
+
+		load := heavyWrites(t, db, 9*time.Second, 20)
+		waitForReplica(t, "shop", 1, synced)
+		stop()
+
+		uploads := changeFiles(t, cfg, "shop", "storage/production.sqlite3") - before
+		t.Logf("%d writes in 9 seconds made %d uploads; the WAL grew to %d KB", load.rows, uploads, load.walMax>>10)
+		if uploads > 5 {
+			t.Errorf("%d writes made %d uploads, want one each 3 seconds: 5 at most, with the first and the last", load.rows, uploads)
+		}
+		loseServerAndRestore(t, cfg, "shop")
+		if got, _ := strconv.Atoi(query(t, filepath.Join(dataDir("shop"), "production.sqlite3"), "SELECT count(*) FROM orders")); got != load.rows {
+			t.Errorf("restored %d orders, want all %d", got, load.rows)
+		}
+	})
+
 	t.Run("an app that writes 5,000 times a second: the replica keeps up, the WAL stays small, and writes do not wait for it", func(t *testing.T) {
 		without, with, lag, restored := heavyApp(t, 5000)
 
@@ -177,7 +203,21 @@ func liveBucket(t *testing.T) serverConfig {
 	}
 	var cfg serverConfig
 	cfg.Backup.S3 = s3
+	// One second, not the default minute: the tests wait for the replica.
+	cfg.Backup.ReplicaEvery = time.Second
 	return cfg
+}
+
+// changeFiles counts the files of changes (level 0) of a database in the
+// bucket: one for each upload. Litestream deletes them 5 minutes after they
+// are merged, so a test sees them all.
+func changeFiles(t *testing.T, cfg serverConfig, app, db string) int {
+	t.Helper()
+	keys, err := cfg.Backup.S3.list(app + "/live/" + db + "/0000/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(keys)
 }
 
 // liveServer makes a new server with one app, and returns the path of a

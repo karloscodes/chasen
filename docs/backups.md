@@ -5,9 +5,9 @@ Chasen keeps two kinds of copy of every SQLite database of your apps. You set no
 | | When | Kept | Where |
 |---|---|---|---|
 | **Snapshots** | Every hour, and before each deploy | 6 months: every snapshot of the last day, like the one before each deploy, then one for each of the last 7 days, 4 weeks, and 6 months | On the server, and in your bucket |
-| **Live replica** | Every change, about one second later | The newest state | In your bucket |
+| **Live replica** | Every change, at most one minute later: you choose the interval | The newest state | In your bucket |
 
-The snapshots are your history: go back to how the data was yesterday. The live replica is for the day the server dies: you lose about one second of data.
+The snapshots are your history: go back to how the data was yesterday. The live replica is for the day the server dies: you lose the writes of the last minute at most.
 
 Every snapshot is checked before it counts. A snapshot that fails the check before a deploy stops the deploy.
 
@@ -24,6 +24,17 @@ chasen bucket --endpoint https://fsn1.your-objectstorage.com --region fsn1 \
 The command asks for the secret access key: the key never goes on the command line. With no terminal, as in CI or a script, it reads the key from the environment variable `S3_SECRET_ACCESS_KEY`.
 
 The server creates the bucket when it does not exist, and writes a test file to it. It saves the settings only when that works. A key for one bucket only, like an R2 token limited to that bucket, works too: make the bucket first at your store, and the test file decides. Then the snapshots go to the bucket too, and the live replica starts.
+
+## How often the live replica uploads
+
+The live replica uploads the changes of each database once a minute. Choose another interval, from 1 second to 5 minutes:
+
+```bash
+chasen bucket --every 10s   # the bucket and its key stay as they are
+chasen bucket               # shows the interval, and what the bucket holds
+```
+
+The interval is what a server that dies loses: the writes of the last interval. It is also what the bucket costs. A store like Cloudflare R2 or Amazon S3 charges for each upload, not only for the space. A database that writes all the time makes one upload each interval: 86,400 a day with `--every 1s`, 1,440 with `--every 1m`. A database with no writes makes no uploads. Choose the longest interval whose loss you accept.
 
 ## Restore
 
@@ -91,7 +102,7 @@ Two things make a replica larger than you expect:
 
 ## An app that writes a lot
 
-The live replica keeps up with most apps, and it costs a busy app some disk space and some time. We measured it on a small server (4 cores, an SSD), with the bucket on the same machine. The app commits one row of 1 KB in each transaction, nonstop:
+The live replica keeps up with most apps, and it costs a busy app some disk space and some time. We measured it on a small server (4 cores, an SSD), with the bucket on the same machine, and `--every 1s`. The app commits one row of 1 KB in each transaction, nonstop:
 
 | Writes a second | Size of the `-wal` file: app alone → with the replica | Slowest write: app alone → with the replica |
 |---|---|---|
@@ -102,6 +113,8 @@ The live replica keeps up with most apps, and it costs a busy app some disk spac
 At each rate, a restore gave back every write. At 5,000 writes a second, the replica was less than 5 seconds behind. As fast as it can, it was less than 15 seconds behind.
 
 The `-wal` file grows when the app never stops to write: SQLite then has no quiet moment to move the changes into the database. The file gets small again after the burst. If your app writes many rows at once, write them in one transaction.
+
+A longer interval keeps the writes of one interval in the `-wal` file, until the replica copies them. At 1,000 writes a second, the file reached 100 MB with `--every 1m`, against 6.6 MB with `--every 1s`. The replica made 3 uploads in 75 seconds, a restore gave back every write, and no write waited longer than 50 ms. For an app that writes nonstop, a short interval keeps the `-wal` file small, and costs more uploads.
 
 ## An app with no backups
 

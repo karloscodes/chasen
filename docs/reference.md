@@ -38,7 +38,7 @@
 | `chasen load` | Show how busy the server is: the load, the memory in use, and the disk of the apps |
 | `chasen overview` | Each app of the server: its state, its version, and the change that runs now. `--json`: every server that you are logged in to, with its apps and alerts, for a desktop. `--watch`: the same JSON again, one line once a minute and every 5 seconds while a deploy runs, on connections that stay open |
 | `chasen alerts` | Show what is wrong with the server, or puts it at risk. See "Alerts" below. `--waybar`: the alerts of every server, for [the top bar of Omarchy](omarchy.md) |
-| `chasen bucket` | Show where the backups of the server go. With `--endpoint`, `--name`, and `--access-key-id`: send them to an S3 bucket too |
+| `chasen bucket` | Show where the backups of the server go. With `--endpoint`, `--name`, and `--access-key-id`: send them to an S3 bucket too. With `--every <1s to 5m>`: how often the live replica uploads the changes (default 1m) |
 
 On the server, as root:
 
@@ -127,7 +127,7 @@ On the left is each server you are logged in to, with its apps under it. The arr
                  │ you ──── ssh ────▶ API   SSH only: not on the web
 ```
 
-The first line is the machine. Under it, the traffic comes from the internet to the proxy, and from the proxy to each app, with its version and its domains. On the right, the data of the app goes to the hourly backup on the server, and from there to the bucket. The live replica sends each change to the bucket, about a second behind. A server with no bucket says "this server only". The last line says where the API answers: through SSH only, or on the internet as a branch of the proxy.
+The first line is the machine. Under it, the traffic comes from the internet to the proxy, and from the proxy to each app, with its version and its domains. On the right, the data of the app goes to the hourly backup on the server, and from there to the bucket. The live replica sends the changes to the bucket, one interval behind at most (`chasen bucket --every`, one minute by default). A server with no bucket says "this server only". The last line says where the API answers: through SSH only, or on the internet as a branch of the proxy.
 
 A line moves while its path is open: the traffic to an app that answers, a live replica, a backup that runs. It does not count requests: the server does not know them. An app that is down has a red cross on its line. A replica that is behind is red. The map asks each server every 10 seconds, with the same three commands however many apps it has: `chasen overview`, `chasen load`, and, once a minute, `chasen alerts`.
 

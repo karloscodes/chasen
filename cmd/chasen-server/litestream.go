@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -19,9 +20,9 @@ import (
 
 // The live replica. Litestream is inside this binary. `chasen-server replicate`
 // is a daemon, started by `serve`, that streams every change of every app database to the S3
-// bucket, about one second behind. The hourly backups are the checked copies
-// with a long history. The live replica is the copy that loses almost nothing
-// when the server dies.
+// bucket, one interval behind at most (`chasen bucket --every`, one minute by
+// default). The hourly backups are the checked copies with a long history. The
+// live replica is the copy that loses almost nothing when the server dies.
 
 func replicaLockPath() string { return root() + "/etc/chasen/replica.lock" }
 
@@ -101,6 +102,46 @@ const (
 	replicaKeepsFullCopies = 24 * time.Hour
 )
 
+// What the replica costs. A store like R2 charges each upload and each list
+// of the bucket (a "Class A operation"), so the cost is the count of requests,
+// not the size. With the timers of Litestream, a server with 7 apps sent
+// 350,000 requests a day, day and night: about $45 a month.
+//
+// Litestream writes down the changes of a database at each interval, as one
+// file, and uploads each file on its own. So the interval is the number of
+// uploads: one each second is 86,400 a day for a database that always writes,
+// one each minute is 1,440. It is also what a server that dies loses: the
+// writes of the last interval. The owner chooses it with `chasen bucket
+// --every`. It stays under 5 minutes, half of the time after which `chasen
+// verify` and the alerts call a replica behind (replicaMayBeBehind).
+const (
+	defaultReplicaEvery = time.Minute
+	minReplicaEvery     = time.Second
+	maxReplicaEvery     = 5 * time.Minute
+)
+
+// replicaCleanupEvery is how often Litestream looks for the files of changes
+// (level 0) that it may delete. Each look lists every merged file of the
+// database (level 1), one request for each 1,000 files, and a busy database
+// has thousands. Litestream does it every 15 seconds, for each database, even
+// with no write: that was most of the requests. The files wait 5 minutes
+// longer in the bucket, and a restore reads them as well.
+const replicaCleanupEvery = 5 * time.Minute
+
+// replicaEvery returns how often the live replica of the server uploads the changes.
+func replicaEvery(cfg serverConfig) time.Duration {
+	return cmp.Or(cfg.Backup.ReplicaEvery, defaultReplicaEvery)
+}
+
+// shortDuration says an interval the way a person types it: 1s, 30s, 1m, 1m30s.
+func shortDuration(d time.Duration) string {
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	return s
+}
+
 // serverReplicate is the daemon. It replicates each database of each deployed
 // app. Every few seconds it looks for databases that are new, gone, or replaced.
 func serverReplicate() error {
@@ -135,6 +176,8 @@ var replicaScanEvery = 10 * time.Second
 func replicate(ctx context.Context, cfg serverConfig) error {
 	store := litestream.NewStore(nil, litestream.DefaultCompactionLevels)
 	store.SnapshotInterval, store.SnapshotRetention = replicaFullCopyEvery, replicaKeepsFullCopies
+	store.L0RetentionCheckInterval = replicaCleanupEvery
+	every := replicaEvery(cfg)
 	if err := store.Open(ctx); err != nil {
 		return err
 	}
@@ -183,8 +226,12 @@ func replicate(ctx context.Context, cfg serverConfig) error {
 			if _, ok := registered[path]; ok {
 				continue
 			}
+			// The same interval for both: the database writes down the changes
+			// as one file each interval, and the replica uploads it right after.
 			db := litestream.NewDB(path)
+			db.MonitorInterval = every
 			db.Replica = litestream.NewReplicaWithClient(db, clients[path])
+			db.Replica.SyncInterval = every
 			if err := store.RegisterDB(db); err != nil {
 				slog.Error("cannot start the replica", "db", path, "error", err)
 				continue

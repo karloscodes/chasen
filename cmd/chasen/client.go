@@ -400,6 +400,10 @@ func bucket(creds credentials, args []string) error {
 	if len(args) == 0 {
 		return remote(creds, nil, os.Stdout, "bucket")
 	}
+	// --every alone changes only how often the replica uploads: the bucket and its secret stay.
+	if (len(args) == 2 && args[0] == "--every") || (len(args) == 1 && strings.HasPrefix(args[0], "--every=")) {
+		return remote(creds, nil, os.Stdout, append([]string{"bucket"}, args...)...)
+	}
 	secret := os.Getenv("S3_SECRET_ACCESS_KEY")
 	if secret == "" {
 		if !term.IsTerminal(int(os.Stdin.Fd())) {

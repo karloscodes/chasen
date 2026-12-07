@@ -77,8 +77,9 @@ func serverVerify(name string) error {
 }
 
 // replicaMayBeBehind is how long the live replica may be behind a database
-// before the hourly run calls it a failure. The replica is about a second
-// behind when it works: ten minutes is a replica that stopped.
+// before the hourly run calls it a failure. The replica is one interval behind
+// at most when it works (`chasen bucket --every`, 5 minutes at most): ten
+// minutes is a replica that stopped.
 const replicaMayBeBehind = 10 * time.Minute
 
 // replicaPosition is how far a database and its replica are, in the count
